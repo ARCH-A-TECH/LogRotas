@@ -1,0 +1,31 @@
+# Build e IDE
+.gradle/
+.kotlin/
+build/
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Configuração local e SEGREDOS (nunca enviar ao GitHub)
+local.properties
+app/google-services.json
+google-services.json
+*-firebase-adminsdk-*.json
+service-account*.json
+conta-de-servico*.json
+*.keystore
+*.jks
+.env
+.env.*
+.dev.vars
+
+# Node / Firebase / Cloudflare
+node_modules/
+.wrangler/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.firebase/

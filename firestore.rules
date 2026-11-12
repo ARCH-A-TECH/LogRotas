@@ -1,0 +1,76 @@
+rules_version = '2';
+// Log Rota – regras de segurança do Firestore (plano Spark, sem Cloud Functions)
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function logado()   { return request.auth != null; }
+    function eu()       { return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data; }
+    function ativo()    { return logado() && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)) && eu().ativo == true; }
+    function perfil()   { return eu().perfil; }
+    function motorista(){ return ativo() && perfil() == 'MOTORISTA'; }
+    function sup()      { return ativo() && perfil() in ['SUPERVISOR', 'GERENTE']; }
+    function gerente()  { return ativo() && perfil() == 'GERENTE'; }
+    // Primeiro povoamento: liberado enquanto config/regrasAlerta não existir
+    // (o lote de "Popular dados" grava a config por último, no mesmo commit).
+    function bootstrap(){ return logado() && !exists(/databases/$(database)/documents/config/regrasAlerta); }
+
+    // Status só avança: PENDENTE -> EM_ROTA -> CONCLUIDA (RN01/RN02)
+    function avancoValido(de, para) {
+      return (de == para) || (de == 'PENDENTE' && para == 'EM_ROTA') || (de == 'EM_ROTA' && para == 'CONCLUIDA');
+    }
+
+    match /usuarios/{uid} {
+      allow read: if (logado() && request.auth.uid == uid) || ativo();
+      allow create, delete: if gerente() || bootstrap();
+      allow update: if gerente() || bootstrap()
+        || (ativo() && request.auth.uid == uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fcmToken']));
+    }
+
+    match /entregas/{id} {
+      allow read: if sup() || (motorista() && resource.data.motoristaId == request.auth.uid);
+      allow create, delete: if sup() || bootstrap();
+      allow update: if (sup() && avancoValido(resource.data.status, request.resource.data.status))
+        || (motorista()
+            && resource.data.motoristaId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'historico'])
+            && avancoValido(resource.data.status, request.resource.data.status));
+    }
+
+    match /armazens/{id} {
+      // Leitura por qualquer usuário ativo; o app mostra ao motorista só o armazém de destino.
+      allow read: if ativo();
+      allow create, delete: if gerente() || bootstrap();
+      allow update: if gerente() || bootstrap()
+        || (ativo() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ocupado', 'porTipo', 'nivelAtual']));
+    }
+
+    match /veiculos/{id} {
+      allow read: if sup() || (motorista() && resource.data.motoristaId == request.auth.uid);
+      allow write: if gerente() || bootstrap();
+    }
+
+    match /ocorrencias/{id} {
+      allow read: if sup() || (motorista() && resource.data.motoristaId == request.auth.uid);
+      allow create: if bootstrap() || sup() || (motorista() && request.resource.data.motoristaId == request.auth.uid);
+      allow update: if sup() || bootstrap();
+      allow delete: if gerente() || bootstrap();
+    }
+
+    match /alertas/{id} {
+      allow read: if sup();
+      allow create: if ativo() || bootstrap();   // gerado na transação de concluir entrega
+      allow update: if sup() || bootstrap();     // marcar como lido
+      allow delete: if gerente() || bootstrap();
+    }
+
+    // Numeração sequencial das entregas (lançamento pelo supervisor)
+    match /contadores/{doc} {
+      allow read, write: if sup() || bootstrap();
+    }
+
+    match /config/{doc} {
+      allow read: if ativo();
+      allow write: if gerente() || bootstrap();
+    }
+  }
+}
