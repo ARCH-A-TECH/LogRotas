@@ -35,7 +35,8 @@ import kotlinx.coroutines.withTimeout
  * Implementação com Firebase (Auth + Firestore em tempo real + FCM via relay).
  * Funciona inteira no plano gratuito (Spark), sem Cloud Functions.
  */
-class FirestoreRepository(private val context: Context) : LogRotaRepository {
+/** @param almoxarifado true na versão Pro (lotação, entrada/saída, alertas e push de estoque). */
+class FirestoreRepository(private val context: Context, private val almoxarifado: Boolean = com.logrota.app.Recursos.almoxarifado) : LogRotaRepository {
 
     override val modoDemo = false
     private val auth = FirebaseAuth.getInstance()
@@ -50,12 +51,16 @@ class FirestoreRepository(private val context: Context) : LogRotaRepository {
     override val dados: StateFlow<Dados> = _dados.asStateFlow()
     private val _novosAlertas = MutableSharedFlow<Alerta>(extraBufferCapacity = 8)
     override val novosAlertas = _novosAlertas.asSharedFlow()
+    private val _novasOcorrencias = MutableSharedFlow<Ocorrencia>(extraBufferCapacity = 8)
+    override val novasOcorrencias = _novasOcorrencias.asSharedFlow()
+    private var ocorrenciasVistas = mutableSetOf<String>()
 
     private val listeners = mutableListOf<ListenerRegistration>()
     private var alertasVistos = mutableSetOf<String>()
     private var inicioSessao = 0L
 
     private val col get() = Colecoes
+    private val MOVIMENTACOES = "movimentacoes"
 
     private object Colecoes {
         const val USUARIOS = "usuarios"; const val ARMAZENS = "armazens"; const val VEICULOS = "veiculos"
@@ -84,7 +89,7 @@ class FirestoreRepository(private val context: Context) : LogRotaRepository {
         _motivoSaida.value = null
         _sessao.value = u
         iniciarListeners(u)
-        TopicManager.assinar(u.perfil)
+        TopicManager.assinar(u.perfil)   // alertas de ocorrência (as duas versões) e de lotação (Pro)
         TopicManager.salvarToken(db, uid)
         u
     }
@@ -109,6 +114,7 @@ class FirestoreRepository(private val context: Context) : LogRotaRepository {
     private fun iniciarListeners(u: Usuario) {
         inicioSessao = System.currentTimeMillis()
         alertasVistos = mutableSetOf()
+        ocorrenciasVistas = mutableSetOf()
         _dados.value = Dados(carregando = true)
         val sup = u.perfil != Perfil.MOTORISTA
 
@@ -141,9 +147,19 @@ class FirestoreRepository(private val context: Context) : LogRotaRepository {
         if (sup) {
             ouvir(db.collection(col.USUARIOS)) { s -> _dados.update { d -> d.copy(usuarios = s.documents.map { it.toUsuario() }.sortedBy { it.nome }) } }
             ouvir(db.collection(col.ENTREGAS)) { s -> _dados.update { d -> d.copy(entregas = s.documents.map { it.toEntrega() }.sortedBy { it.numero }) } }
-            ouvir(db.collection(col.OCORRENCIAS)) { s -> _dados.update { d -> d.copy(ocorrencias = s.documents.map { it.toOcorrencia() }.sortedByDescending { it.criadaEm }) } }
+            ouvir(db.collection(col.OCORRENCIAS)) { s ->
+                val lista = s.documents.map { it.toOcorrencia() }.sortedByDescending { it.criadaEm }
+                // Ocorrência nova durante a sessão -> banner no topo (o push chega pelo relay)
+                lista.filter { it.id !in ocorrenciasVistas && it.criadaEm >= inicioSessao - 5_000 && it.situacao == SituacaoOcorrencia.ABERTA && !s.metadata.hasPendingWrites() }
+                    .forEach { _novasOcorrencias.tryEmit(it) }
+                ocorrenciasVistas.addAll(lista.map { it.id })
+                _dados.update { d -> d.copy(ocorrencias = lista) }
+            }
             ouvir(db.collection(col.VEICULOS)) { s -> _dados.update { d -> d.copy(veiculos = s.documents.map { it.toVeiculo() }) } }
-            ouvir(db.collection(col.ALERTAS)) { s ->
+            if (almoxarifado) ouvir(db.collection(MOVIMENTACOES).orderBy("em", com.google.firebase.firestore.Query.Direction.DESCENDING).limit(200)) { s ->
+                _dados.update { d -> d.copy(movimentacoes = s.documents.map { it.toMovimentacao() }) }
+            }
+            if (almoxarifado) ouvir(db.collection(col.ALERTAS)) { s ->
                 val lista = s.documents.map { it.toAlerta() }.sortedByDescending { it.criadoEm }
                 // Alerta novo durante a sessão -> banner no topo
                 lista.filter { it.id !in alertasVistos && it.criadoEm >= inicioSessao - 5_000 && !s.metadata.hasPendingWrites() }
@@ -208,6 +224,14 @@ class FirestoreRepository(private val context: Context) : LogRotaRepository {
         val alerta = db.runTransaction { t ->
             val e = t.get(refE).toEntrega()
             if (!StatusRules.podeConcluir(e.status)) throw ErroApp.Regra("Só é possível concluir uma entrega em rota.")
+            if (!almoxarifado) {
+                // Versão gratuita: sem estoque, concluir só muda o status da entrega
+                t.update(refE, mapOf(
+                    "status" to StatusEntrega.CONCLUIDA.name,
+                    "historico" to FieldValue.arrayUnion(EventoHistorico(StatusEntrega.CONCLUIDA, System.currentTimeMillis(), u.uid).toMap()),
+                ))
+                return@runTransaction null
+            }
             val refA = db.collection(col.ARMAZENS).document(e.armazemId)
             val a = t.get(refA).toArmazem()
             val regrasDoc = t.get(db.collection(col.CONFIG).document(col.REGRAS))
@@ -227,6 +251,10 @@ class FirestoreRepository(private val context: Context) : LogRotaRepository {
                 "porTipo.${tipoFs(e.tipo)}" to FieldValue.increment(somar),
                 "nivelAtual" to nivel.name,
             ))
+            if (somar > 0) {
+                val refM = db.collection(MOVIMENTACOES).document()
+                t.set(refM, Movimentacao(refM.id, a.id, TipoMov.ENTRADA, e.tipo, somar, a.unidade, "Entrega #${e.numero}", u.uid, agora, OrigemMov.ENTREGA, e.id).toMap())
+            }
             if (AlertEngine.deveAlertar(a.nivelAtual, nivel)) {
                 val refAl = db.collection(col.ALERTAS).document()
                 val al = Alerta(refAl.id, a.id, novo.percentual, agora)
@@ -241,13 +269,27 @@ class FirestoreRepository(private val context: Context) : LogRotaRepository {
         }
     }
 
-    override suspend fun reportarOcorrencia(entregaId: String, tipo: TipoOcorrencia, observacao: String): Result<Ocorrencia> = op {
+    override suspend fun reportarOcorrencia(entregaId: String, tipo: TipoOcorrencia, observacao: String, foto: ByteArray?): Result<Ocorrencia> = op {
         val u = eu()
+        if (foto != null && foto.size > FOTO_MAX_BYTES) throw ErroApp.Regra("Foto muito grande.")
         val ref = db.collection(col.OCORRENCIAS).document()
         val motorista = if (u.perfil == Perfil.MOTORISTA) u.uid else (_dados.value.entrega(entregaId)?.motoristaId ?: u.uid)
-        val o = Ocorrencia(ref.id, tipo, observacao.trim().take(200), entregaId, motorista, System.currentTimeMillis())
-        ref.set(o.toMap()).await()
+        val o = Ocorrencia(ref.id, tipo, observacao.trim().take(200), entregaId, motorista, System.currentTimeMillis(), temFoto = foto != null)
+        // Foto em documento separado (Base64), para a lista de ocorrências continuar leve. Sem Firebase Storage (plano grátis).
+        val lote = db.batch()
+        lote.set(ref, o.toMap())
+        if (foto != null) lote.set(db.collection("fotos").document(ref.id), mapOf(
+            "jpegBase64" to android.util.Base64.encodeToString(foto, android.util.Base64.NO_WRAP),
+            "motoristaId" to motorista, "criadaEm" to o.criadaEm.ts(),
+        ))
+        lote.commit().await()
+        if (u.perfil == Perfil.MOTORISTA) scope.launch { PushRelayClient.notificarOcorrencia(auth, o.id) }
         o
+    }
+
+    override suspend fun fotoOcorrencia(ocorrenciaId: String): Result<ByteArray?> = op {
+        val d = db.collection("fotos").document(ocorrenciaId).get().await()
+        d.getString("jpegBase64")?.let { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
     }
 
     override suspend fun tratarOcorrencia(id: String): Result<Unit> = op {
@@ -362,11 +404,37 @@ class FirestoreRepository(private val context: Context) : LogRotaRepository {
         Unit
     }
 
+    override suspend fun movimentarEstoque(armazemId: String, tipo: TipoMov, carga: TipoCarga, quantidade: Double, observacao: String): Result<Alerta?> = op {
+        if (!almoxarifado) throw ErroApp.Regra("Módulo de almoxarifado disponível no Log Rota Pro.")
+        exigir(Perfil.SUPERVISOR)
+        val u = eu()
+        val refA = db.collection(col.ARMAZENS).document(armazemId)
+        val res = db.runTransaction { t ->
+            val a = t.get(refA).toArmazem()
+            com.logrota.app.domain.EstoqueRules.validar(a, tipo, carga, quantidade)?.let { throw ErroApp.Regra(it) }
+            val regrasDoc = t.get(db.collection(col.CONFIG).document(col.REGRAS))
+            val regras = if (regrasDoc.exists()) regrasDoc.toRegras() else RegrasAlerta()
+            val agora = System.currentTimeMillis()
+            val novo = com.logrota.app.domain.EstoqueRules.aplicar(a, tipo, carga, quantidade)
+            val nivel = OccupancyRules.nivel(novo.percentual, regras)
+            t.update(refA, mapOf("ocupado" to novo.ocupado, "porTipo" to novo.porTipo.toFs(), "nivelAtual" to nivel.name))
+            val refM = db.collection(MOVIMENTACOES).document()
+            t.set(refM, Movimentacao(refM.id, a.id, tipo, carga, quantidade, a.unidade, observacao.trim().take(120), u.uid, agora).toMap())
+            if (AlertEngine.deveAlertar(a.nivelAtual, nivel)) {
+                val refAl = db.collection(col.ALERTAS).document()
+                val al = Alerta(refAl.id, a.id, novo.percentual, agora)
+                t.set(refAl, al.toMap())
+                al to a.nome
+            } else null
+        }.await()
+        res?.let { (al, nome) -> scope.launch { PushRelayClient.notificar(auth, al, nome) }; al }
+    }
+
     override suspend fun salvarRegras(regras: RegrasAlerta): Result<Unit> = op {
         exigir(Perfil.GERENTE)
         val batch = db.batch()
         batch.set(db.collection(col.CONFIG).document(col.REGRAS), regras.toMap())
-        _dados.value.armazens.forEach { a ->
+        if (almoxarifado) _dados.value.armazens.forEach { a ->
             batch.update(db.collection(col.ARMAZENS).document(a.id), "nivelAtual", OccupancyRules.nivel(a.percentual, regras).name)
         }
         batch.commit().await()
@@ -405,7 +473,7 @@ class FirestoreRepository(private val context: Context) : LogRotaRepository {
             db.collection(col.USUARIOS).document(uids.getValue("roberto.mendes"))
                 .set(mapOf("ativo" to true, "perfil" to Perfil.GERENTE.name, "nome" to "Roberto Mendes", "usuario" to "roberto.mendes"),
                     com.google.firebase.firestore.SetOptions.merge()).await()
-            for (c in listOf(col.ENTREGAS, col.OCORRENCIAS, col.ALERTAS, col.ARMAZENS, col.VEICULOS)) {
+            for (c in listOf(col.ENTREGAS, col.OCORRENCIAS, col.ALERTAS, col.ARMAZENS, col.VEICULOS, MOVIMENTACOES, "fotos")) {
                 val docs = db.collection(c).get().await().documents
                 docs.chunked(400).forEach { lote -> db.batch().apply { lote.forEach { delete(it.reference) } }.commit().await() }
             }
@@ -420,6 +488,11 @@ class FirestoreRepository(private val context: Context) : LogRotaRepository {
         d.entregas.forEach { e -> ops += { b -> b.set(db.collection(col.ENTREGAS).document(e.id), e.toMap()) } }
         d.ocorrencias.forEach { o -> ops += { b -> b.set(db.collection(col.OCORRENCIAS).document(o.id), o.toMap()) } }
         d.alertas.forEach { a -> ops += { b -> b.set(db.collection(col.ALERTAS).document(a.id), a.toMap()) } }
+        d.movimentacoes.forEach { m -> ops += { b -> b.set(db.collection(MOVIMENTACOES).document(m.id), m.toMap()) } }
+        // foto de exemplo da ocorrência "o1"
+        ops += { b -> b.set(db.collection("fotos").document("o1"), mapOf(
+            "jpegBase64" to android.util.Base64.encodeToString(FotoUtil.fotoExemplo(), android.util.Base64.NO_WRAP),
+            "motoristaId" to uids.getValue("carlos.souza"), "criadaEm" to SeedData.hoje(8, 45).ts())) }
         ops += { b -> b.set(db.collection("contadores").document("entregas"), mapOf("ultimo" to (d.entregas.maxOfOrNull { it.numero } ?: 1000))) }
         // config por último no mesmo lote: as regras de segurança liberam o primeiro povoamento enquanto ela não existe
         ops += { b -> b.set(db.collection(col.CONFIG).document(col.REGRAS), RegrasAlerta().toMap()) }

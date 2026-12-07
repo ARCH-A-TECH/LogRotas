@@ -26,11 +26,30 @@ android {
         applicationId = "com.logrota.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0-debug"
+        versionCode = 5
+        versionName = "0.5.0-debug"
         vectorDrawables { useSupportLibrary = true }
         buildConfigField("String", "PUSH_RELAY_URL", "\"${localProps.getProperty("PUSH_RELAY_URL", "")}\"")
         buildConfigField("boolean", "FIREBASE_CONFIGURADO", hasGoogleServices.toString())
+    }
+
+    // Duas versões do mesmo código:
+    //  - gratuito: sem o módulo de almoxarifado (nenhuma informação de estoque)
+    //  - pro: com o módulo de almoxarifado (entrada e saída de produtos e lotação dos armazéns)
+    flavorDimensions += "plano"
+    productFlavors {
+        create("gratuito") {
+            dimension = "plano"
+            buildConfigField("boolean", "MODULO_ALMOXARIFADO", "false")
+            resValue("string", "app_name", "Log Rota")
+        }
+        create("pro") {
+            dimension = "plano"
+            applicationIdSuffix = ".pro"
+            versionNameSuffix = "-pro"
+            buildConfigField("boolean", "MODULO_ALMOXARIFADO", "true")
+            resValue("string", "app_name", "Log Rota Pro")
+        }
     }
 
     buildTypes {
@@ -83,6 +102,7 @@ dependencies {
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.splashscreen)
+    implementation(libs.androidx.exifinterface)
 
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)

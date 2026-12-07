@@ -37,7 +37,6 @@ import com.logrota.app.ui.screens.gerente.UsuarioFormScreen
 import com.logrota.app.ui.screens.gerente.UsuariosScreen
 import com.logrota.app.ui.screens.login.LoginScreen
 import com.logrota.app.ui.screens.motorista.DetalheEntregaScreen
-import com.logrota.app.ui.screens.motorista.EstoqueDestinoScreen
 import com.logrota.app.ui.screens.motorista.MapaMotoristaScreen
 import com.logrota.app.ui.screens.motorista.MinhasEntregasScreen
 import com.logrota.app.ui.screens.motorista.OcorrenciaEnviadaScreen
@@ -82,6 +81,8 @@ object Rotas {
     fun permitido(rota: String?, p: Perfil): Boolean = when {
         rota == null -> true
         rota.startsWith("mot/") -> p == Perfil.MOTORISTA
+        // Almoxarifado só existe no Log Rota Pro
+        (rota.startsWith("sup/estoque") || rota.startsWith("sup/armazem")) && !com.logrota.app.Recursos.almoxarifado -> false
         rota.startsWith("sup/") -> p == Perfil.SUPERVISOR || p == Perfil.GERENTE
         rota.startsWith("ger/") -> p == Perfil.GERENTE
         else -> true
@@ -95,7 +96,7 @@ fun LogRotaNavHost(vm: MainViewModel, snackbar: SnackbarHostState) {
     val dados by vm.dados.collectAsStateWithLifecycle()
     val agora by vm.agora.collectAsStateWithLifecycle()
     val banner by vm.banner.collectAsStateWithLifecycle()
-    val abrirAlertas by vm.abrirAlertas.collectAsStateWithLifecycle()
+    val abrirTela by vm.abrirTela.collectAsStateWithLifecycle()
     val mensagem by vm.mensagem.collectAsStateWithLifecycle()
 
     val ctx = TelaCtx(vm, nav, snackbar, usuario, dados, agora)
@@ -112,10 +113,11 @@ fun LogRotaNavHost(vm: MainViewModel, snackbar: SnackbarHostState) {
     }
 
     // Toque na notificação -> central de alertas
-    LaunchedEffect(abrirAlertas, usuario?.uid) {
-        if (abrirAlertas && usuario != null) {
-            vm.abrirAlertas.value = false
-            if (usuario?.perfil != Perfil.MOTORISTA) ctx.ir("sup/estoque?aba=1")
+    LaunchedEffect(abrirTela, usuario?.uid) {
+        val rota = abrirTela
+        if (rota != null && usuario != null) {
+            vm.abrirTela.value = null
+            if (usuario?.perfil != Perfil.MOTORISTA) ctx.ir(rota)
         }
     }
 
@@ -138,7 +140,6 @@ fun LogRotaNavHost(vm: MainViewModel, snackbar: SnackbarHostState) {
             guarded("mot/entregas") { MinhasEntregasScreen(LocalCtx.current) }
             guarded("mot/entrega/{id}", args = listOf("id")) { MotivoArg(it, "id")?.let { id -> DetalheEntregaScreen(LocalCtx.current, id) } }
             guarded("mot/mapa?entrega={entrega}", opcionais = listOf("entrega")) { MapaMotoristaScreen(LocalCtx.current, MotivoArg(it, "entrega")) }
-            guarded("mot/estoque?entrega={entrega}", opcionais = listOf("entrega")) { EstoqueDestinoScreen(LocalCtx.current, MotivoArg(it, "entrega")) }
             guarded("mot/ocorrencia?entrega={entrega}", opcionais = listOf("entrega")) { ReportarOcorrenciaScreen(LocalCtx.current, MotivoArg(it, "entrega")) }
             guarded("mot/ocorrencia/enviada/{id}", args = listOf("id")) { OcorrenciaEnviadaScreen(LocalCtx.current, MotivoArg(it, "id") ?: "") }
 
@@ -151,8 +152,10 @@ fun LogRotaNavHost(vm: MainViewModel, snackbar: SnackbarHostState) {
             guarded("sup/entrega/{id}", args = listOf("id")) { MotivoArg(it, "id")?.let { id -> DetalheSupervisorScreen(LocalCtx.current, id) } }
             guarded("sup/redirecionar/{id}", args = listOf("id")) { MotivoArg(it, "id")?.let { id -> RedirecionarScreen(LocalCtx.current, id) } }
             guarded("sup/mapa") { MapaScreen(LocalCtx.current) }
-            guarded("sup/estoque?aba={aba}", opcionais = listOf("aba")) { EstoqueAlertasScreen(LocalCtx.current, MotivoArg(it, "aba")?.toIntOrNull() ?: 0) }
-            guarded("sup/armazem/{id}", args = listOf("id")) { MotivoArg(it, "id")?.let { id -> ArmazemDetalheScreen(LocalCtx.current, id) } }
+            if (com.logrota.app.Recursos.almoxarifado) {
+                guarded("sup/estoque?aba={aba}", opcionais = listOf("aba")) { EstoqueAlertasScreen(LocalCtx.current, MotivoArg(it, "aba")?.toIntOrNull() ?: 0) }
+                guarded("sup/armazem/{id}", args = listOf("id")) { MotivoArg(it, "id")?.let { id -> ArmazemDetalheScreen(LocalCtx.current, id) } }
+            }
             guarded("sup/ocorrencias") { OcorrenciasScreen(LocalCtx.current) }
 
             // Gerente
@@ -169,9 +172,8 @@ fun LogRotaNavHost(vm: MainViewModel, snackbar: SnackbarHostState) {
 
         val b = banner
         if (b != null) {
-            val (t, x) = Notificacoes.textoAlerta(b.second, b.first.percentual)
             Box(Modifier.align(Alignment.TopCenter)) {
-                SimulatedPushBanner(t, x, visivel = true, onClick = { vm.fecharBanner(); ctx.ir("sup/estoque?aba=1") }, onFechar = vm::fecharBanner)
+                SimulatedPushBanner(b.titulo, b.texto, visivel = true, onClick = { vm.fecharBanner(); ctx.ir(b.rota) }, onFechar = vm::fecharBanner)
             }
         }
     }

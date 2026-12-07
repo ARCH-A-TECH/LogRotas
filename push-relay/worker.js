@@ -1,6 +1,10 @@
 /**
  * Log Rota – relay de push (Cloudflare Workers, plano gratuito)
  *
+ * Rotas:
+ *   POST /notify             – alerta de lotação crítica (Log Rota Pro)
+ *   POST /notify-ocorrencia  – nova ocorrência reportada por motorista (as duas versões)
+ *
  * O app chama POST /notify depois de gravar um alerta crítico no Firestore.
  * O Worker:
  *   1. valida o ID token do Firebase do usuário (cabeçalho Authorization: Bearer …);
@@ -22,6 +26,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/") return json({ ok: true, servico: "logrota-push-relay" });
+    if (request.method === "POST" && url.pathname === "/notify-ocorrencia") return notificarOcorrencia(request, env);
     if (request.method !== "POST" || url.pathname !== "/notify") return json({ erro: "Rota não encontrada" }, 404);
 
     try {
@@ -80,6 +85,61 @@ export default {
     }
   },
 };
+
+/** Nova ocorrência: lê no Firestore (não confia no app) e avisa supervisor e gerente conforme config/regrasAlerta. */
+async function notificarOcorrencia(request, env) {
+  try {
+    const projeto = env.FIREBASE_PROJECT_ID;
+    if (!projeto || !env.FIREBASE_SERVICE_ACCOUNT) return json({ erro: "Worker sem configuração" }, 500);
+    const auth = request.headers.get("Authorization") || "";
+    const idToken = auth.startsWith("Bearer ") ? auth.slice(7) : null;
+    const usuario = idToken && (await verificarIdToken(idToken, projeto));
+    if (!usuario) return json({ erro: "Token inválido" }, 401);
+
+    const corpo = await request.json().catch(() => ({}));
+    const ocorrenciaId = String(corpo.ocorrenciaId || "");
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(ocorrenciaId)) return json({ erro: "ocorrenciaId inválido" }, 400);
+
+    const accessToken = await obterAccessToken(JSON.parse(env.FIREBASE_SERVICE_ACCOUNT));
+    const o = await lerDocumento(projeto, `ocorrencias/${ocorrenciaId}`, accessToken);
+    if (!o) return json({ erro: "Ocorrência não encontrada" }, 404);
+    // Só quem reportou pode disparar o aviso, e só para ocorrências recentes
+    if (o.motoristaId?.stringValue !== usuario.sub) return json({ erro: "Sem permissão" }, 403);
+    const criada = Date.parse(o.criadaEm?.timestampValue || "");
+    if (!criada || Date.now() - criada > 10 * 60 * 1000) return json({ erro: "Ocorrência antiga" }, 409);
+
+    const motorista = await lerDocumento(projeto, `usuarios/${usuario.sub}`, accessToken);
+    const entregaId = o.entregaId?.stringValue || "";
+    const entrega = entregaId ? await lerDocumento(projeto, `entregas/${entregaId}`, accessToken) : null;
+    const regras = (await lerDocumento(projeto, "config/regrasAlerta", accessToken)) || {};
+    const topicos = [];
+    if (regras.ocorrenciaSupervisor?.booleanValue !== false) topicos.push("alertas-supervisor");
+    if (regras.ocorrenciaGerente?.booleanValue !== false) topicos.push("alertas-gerente");
+
+    const tipos = { ATRASO: "Atraso", ARMAZEM_LOTADO: "Armazém lotado", PROBLEMA_CAMINHAO: "Problema no caminhão", OUTRO: "Outro" };
+    const data = {
+      tipo: "ocorrencia",
+      ocorrenciaId,
+      tipoOcorrencia: tipos[o.tipo?.stringValue] || "Ocorrência",
+      motorista: motorista?.nome?.stringValue || "Motorista",
+      numeroEntrega: String(entrega?.numero?.integerValue ?? ""),
+      observacao: (o.observacao?.stringValue || "").slice(0, 120),
+      temFoto: String(o.temFoto?.booleanValue === true),
+    };
+    const enviados = [];
+    for (const topic of topicos) {
+      const r = await fetch(`https://fcm.googleapis.com/v1/projects/${projeto}/messages:send`, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${accessToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ message: { topic, data, android: { priority: "HIGH", ttl: "3600s" } } }),
+      });
+      enviados.push({ topic, status: r.status });
+    }
+    return json({ ok: true, enviados });
+  } catch (e) {
+    return json({ erro: "Falha no relay", detalhe: String(e && e.message || e) }, 500);
+  }
+}
 
 // ---------------- utilitários ----------------
 

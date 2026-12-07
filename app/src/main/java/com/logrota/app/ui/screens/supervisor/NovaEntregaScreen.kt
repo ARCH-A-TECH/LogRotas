@@ -103,7 +103,7 @@ fun NovaEntregaScreen(ctx: TelaCtx) {
         c?.let { if (local.isBlank()) "Coleta em ${it.nome}" else "${local.trim()} em ${it.nome}" } ?: "",
         c?.lat ?: 0.0, c?.lng ?: 0.0, destino ?: "", motorista ?: "", previsao ?: 0L,
     )
-    val v = EntregaRules.validar(nova, d, ctx.agora)
+    val v = EntregaRules.validar(nova, d, ctx.agora, almoxarifado = com.logrota.app.Recursos.almoxarifado)
     val erros = if (tentou) v.erros + (if (previsao == null && horario.isNotBlank()) mapOf("previsao" to "Use o formato HH:MM (ex.: 15:30).") else emptyMap()) else emptyMap()
 
     Tela(ctx, "Nova entrega", ctx.abaSup("Entregas"), rodape = {
@@ -158,7 +158,7 @@ fun NovaEntregaScreen(ctx: TelaCtx) {
         // ---------- Destino ----------
         SectionTitle("Armazém de destino")
         erros["destino"]?.let { Text(it, color = Tm.CriticoFg, fontSize = 12.sp) }
-        d.armazens.sortedBy { it.percentual }.forEach { a ->
+        (if (com.logrota.app.Recursos.almoxarifado) d.armazens.sortedBy { it.percentual } else d.armazens.sortedBy { it.nome }).forEach { a ->
             val n = d.nivel(a); val on = destino == a.id
             TmCard(borda = BorderStroke(if (on) 2.dp else 1.dp, if (on) Tm.Brand else Tm.Line), fundo = if (on) Color(0xFFFAF7FF) else Color.White,
                 onClick = { destino = a.id }, padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
@@ -166,11 +166,13 @@ fun NovaEntregaScreen(ctx: TelaCtx) {
                     Radio(on); Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(a.nome, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f)); LevelChip(n)
+                            Text(a.nome, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f)); if (com.logrota.app.Recursos.almoxarifado) LevelChip(n)
                         }
-                        Text("${a.percentual}% ocupado · ${qtd(a.livre, a.unidade)} livres", fontSize = 12.sp, color = Tm.Muted)
-                        Spacer(Modifier.height(5.dp))
-                        OccupancyBar(a.percentual, n, altura = 6.dp, marcas = listOf(d.regras.limiteAtencao, d.regras.limiteCritico))
+                        if (com.logrota.app.Recursos.almoxarifado) {
+                            Text("${a.percentual}% ocupado · ${qtd(a.livre, a.unidade)} livres", fontSize = 12.sp, color = Tm.Muted)
+                            Spacer(Modifier.height(5.dp))
+                            OccupancyBar(a.percentual, n, altura = 6.dp, marcas = listOf(d.regras.limiteAtencao, d.regras.limiteCritico))
+                        } else Text(a.cidade, fontSize = 12.sp, color = Tm.Muted)
                     }
                 }
             }

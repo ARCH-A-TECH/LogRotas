@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.Warehouse
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -138,7 +139,8 @@ private fun Legenda() {
     ) {
         Item(Icons.Outlined.LocalShipping, Tm.RotaFg, "Em rota")
         Item(Icons.Outlined.WarningAmber, Tm.CriticoFg, "Atrasado")
-        Nivel.entries.forEach { n -> val e = estilo(n); Item(e.icon, e.fg, "Armazém ${n.rotulo.lowercase()}") }
+        if (com.logrota.app.Recursos.almoxarifado) Nivel.entries.forEach { n -> val e = estilo(n); Item(e.icon, e.fg, "Armazém ${n.rotulo.lowercase()}") }
+        else Item(Icons.Outlined.Warehouse, Tm.Brand, "Armazém (destino)")
     }
 }
 
@@ -186,7 +188,8 @@ private fun MapaOsm(d: Dados, entregas: List<Entrega>, agora: Long, selecionada:
             val a = d.armazem(e.armazemId) ?: return@forEach
             overlays.add(rota(this, e, a, densidade, Tm.RotaFill.toArgb()).apply { setOnClickListener { _, _, _ -> onSelecionar(e.id); true } })
         }
-        d.armazens.forEach { a -> overlays.add(marcadorArmazem(this, context, a, d.nivel(a))) }
+        // Pro: armazém colorido pela lotação | Gratuito: destino neutro, sem ocupação
+        d.armazens.forEach { a -> overlays.add(if (com.logrota.app.Recursos.almoxarifado) marcadorArmazem(this, context, a, d.nivel(a)) else marcadorDestino(this, context, a.nomeCurto, a.lat, a.lng)) }
         // Caminhões em rota
         entregas.forEach { e ->
             val a = d.armazem(e.armazemId) ?: return@forEach
@@ -263,6 +266,35 @@ internal fun marcadorOrigem(m: MapView, context: Context, rotulo: String, lat: D
     icon = BitmapDrawable(context.resources, bmp)
     setAnchor((bmp.height / 2f) / bmp.width, 0.5f)
     setOnMarkerClickListener { _, _ -> true }
+}
+
+/** Destino neutro (sem ocupação) para o mapa do motorista. */
+internal fun marcadorDestino(m: MapView, context: Context, rotulo: String, lat: Double, lng: Double) = Marker(m).apply {
+    position = GeoPoint(lat, lng)
+    val bmp = pinDestino(context, rotulo)
+    icon = BitmapDrawable(context.resources, bmp)
+    setAnchor((bmp.height / 2f) / bmp.width, 0.5f)
+    setOnMarkerClickListener { _, _ -> true }
+}
+
+internal fun pinDestino(ctx: Context, rotulo: String): Bitmap {
+    val s = dp(ctx, 26f)
+    val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(ctx, 11f); typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); color = Tm.Ink2.toArgb() }
+    val tw = txt.measureText(rotulo) + dp(ctx, 12f)
+    val w = (s + dp(ctx, 4f) + tw).toInt(); val h = s.toInt() + 2
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val c = Canvas(bmp); val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.color = android.graphics.Color.argb(235, 255, 255, 255)
+    c.drawRoundRect(RectF(s - dp(ctx, 2f), dp(ctx, 4f), w.toFloat(), h - dp(ctx, 4f)), dp(ctx, 6f), dp(ctx, 6f), p)
+    c.drawText(rotulo, s + dp(ctx, 6f), h / 2f + txt.textSize / 3f, txt)
+    p.color = android.graphics.Color.WHITE; c.drawRoundRect(RectF(0f, 0f, s, s), dp(ctx, 8f), dp(ctx, 8f), p)
+    p.color = Tm.Brand.toArgb(); val b = dp(ctx, 2f); c.drawRoundRect(RectF(b, b, s - b, s - b), dp(ctx, 7f), dp(ctx, 7f), p)
+    // bandeira de chegada desenhada (mastro + flâmula)
+    p.color = android.graphics.Color.WHITE
+    c.drawRect(RectF(s * 0.36f, s * 0.24f, s * 0.36f + dp(ctx, 2f), s * 0.78f), p)
+    val flamula = android.graphics.Path().apply { moveTo(s * 0.36f, s * 0.24f); lineTo(s * 0.72f, s * 0.36f); lineTo(s * 0.36f, s * 0.50f); close() }
+    c.drawPath(flamula, p)
+    return bmp
 }
 
 internal fun marcadorCaminhao(m: MapView, context: Context, p: GeoPoint, atrasado: Boolean, destaque: Boolean) = Marker(m).apply {

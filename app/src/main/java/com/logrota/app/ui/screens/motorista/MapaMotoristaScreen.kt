@@ -54,7 +54,7 @@ import com.logrota.app.ui.navigation.TelaCtx
 import com.logrota.app.ui.screens.Tela
 import com.logrota.app.ui.screens.nivel
 import com.logrota.app.ui.screens.supervisor.MapaBase
-import com.logrota.app.ui.screens.supervisor.marcadorArmazem
+import com.logrota.app.ui.screens.supervisor.marcadorDestino
 import com.logrota.app.ui.screens.supervisor.marcadorCaminhao
 import com.logrota.app.ui.screens.supervisor.marcadorOrigem
 import com.logrota.app.ui.screens.supervisor.posicaoSimulada
@@ -107,7 +107,8 @@ fun MapaMotoristaScreen(ctx: TelaCtx, entregaId: String?) {
                 }.toArgb()
                 overlays.add(rota(this, e, a, dens, cor, tracejada = e.status != StatusEntrega.CONCLUIDA))
                 overlays.add(marcadorOrigem(this, c, "Origem", e.origemLat, e.origemLng))
-                overlays.add(marcadorArmazem(this, c, a, d.nivel(a)))
+                // Motorista vê só o destino, sem ocupação do armazém
+                overlays.add(marcadorDestino(this, c, a.nomeCurto, a.lat, a.lng))
                 pos?.let { overlays.add(marcadorCaminhao(this, c, it, e.atrasada, destaque = true)) }
             }
 
@@ -146,7 +147,7 @@ private fun CardRota(ctx: TelaCtx, e: Entrega, a: Armazem, pos: GeoPoint?, naveg
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 4.dp)) {
                 Box(Modifier.size(10.dp).clip(CircleShape).background(Tm.Ink2))
                 Box(Modifier.width(2.dp).height(22.dp).background(Tm.InputBorder))
-                Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(com.logrota.app.ui.components.estilo(ctx.dados.nivel(a)).fill))
+                Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(Tm.Brand))
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -154,7 +155,6 @@ private fun CardRota(ctx: TelaCtx, e: Entrega, a: Armazem, pos: GeoPoint?, naveg
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(a.nome, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.width(6.dp)); LevelChip(ctx.dados.nivel(a))
                 }
             }
         }

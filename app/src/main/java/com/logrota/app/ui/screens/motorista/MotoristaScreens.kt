@@ -27,6 +27,10 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Schedule
@@ -148,7 +152,7 @@ private fun CardProxima(ctx: TelaCtx, e: Entrega) {
             Rotulado("Previsão", previsaoTxt(e.previsao), Modifier.weight(0.6f))
         }
         Spacer(Modifier.height(6.dp))
-        Rotulado("Destino", a?.nome ?: "—") { a?.let { LevelChip(ctx.dados.nivel(it)) } }
+        Rotulado("Destino", a?.nome ?: "—")
         Spacer(Modifier.height(10.dp))
         if (e.status == StatusEntrega.PENDENTE) {
             PrimaryButton("Iniciar rota", { ctx.vm.iniciarRota(e.id); ctx.ir("mot/entrega/${e.id}") }, Modifier.fillMaxWidth(), Icons.Outlined.LocalShipping)
@@ -203,22 +207,6 @@ fun DetalheEntregaScreen(ctx: TelaCtx, id: String) {
             Triple("Origem", e.origemNome, null), Triple("Destino", a?.nome ?: "—", null),
             Triple("Previsão de chegada", previsaoTxt(e.previsao), null), Triple("Veículo", d.veiculo(e.veiculoId)?.placa ?: "—", null),
         ))
-        if (a != null) {
-            val n = d.nivel(a)
-            TmCard(onClick = { ctx.ir("mot/estoque?entrega=${e.id}") }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(a.nome, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    LevelChip(n)
-                }
-                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${a.percentual}% ocupado", fontSize = 12.sp, color = Tm.Muted, modifier = Modifier.weight(1f))
-                    Text("Ver estoque", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Tm.Brand)
-                    Icon(Icons.Outlined.ChevronRight, null, tint = Tm.Brand, modifier = Modifier.size(18.dp))
-                }
-                Spacer(Modifier.height(6.dp))
-                OccupancyBar(a.percentual, n, marcas = listOf(d.regras.limiteAtencao, d.regras.limiteCritico))
-            }
-        }
         if (e.status != StatusEntrega.CONCLUIDA) {
             SecondaryButton("Ver rota no mapa", { ctx.ir("mot/mapa?entrega=${e.id}") }, Modifier.fillMaxWidth(), Icons.Outlined.Map, compacto = true)
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { ctx.ir("mot/ocorrencia?entrega=${e.id}") },
@@ -257,21 +245,6 @@ fun DetalheEntregaScreen(ctx: TelaCtx, id: String) {
     }
 }
 
-// ---------------- T04 Estoque do destino ----------------
-@Composable
-fun EstoqueDestinoScreen(ctx: TelaCtx, entregaId: String?) {
-    val d = ctx.dados
-    val e = entregaId?.let { d.entrega(it) } ?: entregaAtual(ctx)
-    val a = e?.let { d.armazem(it.armazemId) }
-    Tela(ctx, "Estoque do destino", "Estoque", voltar = entregaId != null,
-        rodape = if (e != null) ({ SecondaryButton("Voltar à entrega", { ctx.ir("mot/entrega/${e.id}") }, Modifier.fillMaxWidth(), Icons.AutoMirrored.Filled.ArrowBack) }) else null) {
-        ComEstado(d.carregando, d.erro, ctx.vm::tentarNovamente) {
-            if (e == null || a == null) EmptyState(Icons.Outlined.Warehouse, "Sem armazém de destino", "Você não tem entregas abertas hoje.")
-            else ConteudoArmazem(a, d, "destino da entrega #${e.numero}") { ctx.ir("mot/ocorrencia?entrega=${e.id}") }
-        }
-    }
-}
-
 // ---------------- T05 Reportar ocorrência ----------------
 @Composable
 fun ReportarOcorrenciaScreen(ctx: TelaCtx, entregaId: String?) {
@@ -279,6 +252,25 @@ fun ReportarOcorrenciaScreen(ctx: TelaCtx, entregaId: String?) {
     val e = entregaId?.let { d.entrega(it) } ?: entregaAtual(ctx)
     var tipo by rememberSaveable { mutableStateOf<TipoOcorrencia?>(null) }
     var obs by rememberSaveable { mutableStateOf("") }
+    var foto by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+    var processando by rememberSaveable { mutableStateOf(false) }
+    var uriCamera by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val escopo = androidx.compose.runtime.rememberCoroutineScope()
+    fun usarFoto(uri: android.net.Uri) {
+        processando = true
+        escopo.launch {
+            val b = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.logrota.app.data.FotoUtil.comprimir(context, uri) }
+            processando = false
+            if (b != null) foto = b else ctx.vm.avisar("Não foi possível usar esta foto. Tente outra.")
+        }
+    }
+    val camera = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) uriCamera?.let { usarFoto(android.net.Uri.parse(it)) }
+    }
+    val galeria = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let { usarFoto(it) }
+    }
     val tipos: List<Pair<TipoOcorrencia, ImageVector>> = listOf(
         TipoOcorrencia.ATRASO to Icons.Outlined.Schedule, TipoOcorrencia.ARMAZEM_LOTADO to Icons.Outlined.Warehouse,
         TipoOcorrencia.PROBLEMA_CAMINHAO to Icons.Outlined.LocalShipping, TipoOcorrencia.OUTRO to Icons.Outlined.MoreHoriz,
@@ -286,7 +278,7 @@ fun ReportarOcorrenciaScreen(ctx: TelaCtx, entregaId: String?) {
     Tela(ctx, "Reportar ocorrência", "Ocorrência", voltar = entregaId != null,
         rodape = if (e != null) ({
             PrimaryButton("Enviar ocorrência", {
-                tipo?.let { t -> ctx.vm.reportarOcorrencia(e.id, t, obs) { o -> ctx.nav.navigate("mot/ocorrencia/enviada/${o.id}") { launchSingleTop = true } } }
+                tipo?.let { t -> ctx.vm.reportarOcorrencia(e.id, t, obs, foto) { o -> ctx.nav.navigate("mot/ocorrencia/enviada/${o.id}") { launchSingleTop = true } } }
             }, Modifier.fillMaxWidth(), Icons.AutoMirrored.Outlined.Send, enabled = tipo != null)
         }) else null) {
         ComEstado(d.carregando, d.erro, ctx.vm::tentarNovamente) {
@@ -326,6 +318,34 @@ fun ReportarOcorrenciaScreen(ctx: TelaCtx, entregaId: String?) {
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Tm.InputBorder, focusedBorderColor = Tm.Brand,
                     unfocusedContainerColor = Color.White, focusedContainerColor = Color.White))
+
+            // Foto do ocorrido (opcional): câmera ou galeria
+            Row { Text("Foto do ocorrido ", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Tm.Ink2); Text("(opcional)", fontSize = 13.sp, color = Tm.Muted) }
+            val f = foto
+            when {
+                processando -> Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), color = Tm.Brand, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp)); Text("Preparando a foto…", color = Tm.Muted)
+                }
+                f != null -> {
+                    com.logrota.app.ui.screens.FotoBytes(f, Modifier.fillMaxWidth().height(180.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SecondaryButton("Trocar foto", { galeria.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            Modifier.weight(1f), Icons.Outlined.PhotoLibrary, compacto = true)
+                        SecondaryButton("Remover", { foto = null }, Modifier.weight(1f), Icons.Outlined.Delete, compacto = true, cor = Tm.CriticoFg)
+                    }
+                }
+                else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SecondaryButton("Tirar foto", {
+                        runCatching {
+                            val u = com.logrota.app.data.FotoUtil.novoArquivoCamera(context)
+                            uriCamera = u.toString(); camera.launch(u)
+                        }.onFailure { ctx.vm.avisar("Câmera indisponível. Escolha uma foto da galeria.") }
+                    }, Modifier.weight(1f), Icons.Outlined.PhotoCamera, compacto = true)
+                    SecondaryButton("Galeria", { galeria.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        Modifier.weight(1f), Icons.Outlined.PhotoLibrary, compacto = true)
+                }
+            }
         }
     }
 }
@@ -348,6 +368,8 @@ fun OcorrenciaEnviadaScreen(ctx: TelaCtx, id: String) {
                 Rotulado("Tipo", o.tipo.rotulo); Spacer(Modifier.height(8.dp))
                 Rotulado("Entrega", "#${e?.numero ?: ""} · ${e?.let { d.armazem(it.armazemId)?.nome } ?: ""}"); Spacer(Modifier.height(8.dp))
                 if (o.observacao.isNotBlank()) { Rotulado("Observação", o.observacao); Spacer(Modifier.height(8.dp)) }
+                if (o.temFoto) { Text("Foto", fontSize = 11.sp, color = Tm.Muted); Spacer(Modifier.height(3.dp))
+                    com.logrota.app.ui.screens.FotoOcorrencia(ctx, o.id, Modifier.fillMaxWidth().height(160.dp)); Spacer(Modifier.height(8.dp)) }
                 Text("Situação", fontSize = 11.sp, color = Tm.Muted); Spacer(Modifier.height(3.dp)); SituacaoChip(o.situacao)
             }
         }

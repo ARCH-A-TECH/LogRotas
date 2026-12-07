@@ -30,6 +30,8 @@ import androidx.compose.material.icons.outlined.HowToReg
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.MoveToInbox
+import androidx.compose.material.icons.outlined.Outbox
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Report
@@ -121,17 +123,24 @@ fun InicioScreen(ctx: TelaCtx) {
             Text("Resumo de ${diaDaSemana(ctx.agora).lowercase()} · ${d.entregas.size} entregas", fontSize = 13.sp, color = Tm.Muted)
         }
         ComEstado(d.carregando, d.erro, ctx.vm::tentarNovamente) {
+            // Pro: lotação crítica dos armazéns | Gratuito: ocorrências abertas
+            val quarto: @Composable (Modifier) -> Unit = if (com.logrota.app.Recursos.almoxarifado) ({ m ->
+                KpiCard("${criticos.size}", if (criticos.size == 1) "Armazém crítico" else "Armazéns críticos", estilo(Nivel.CRITICO), m) { ctx.ir("sup/estoque") }
+            }) else ({ m ->
+                KpiCard("${abertas.size}", if (abertas.size == 1) "Ocorrência aberta" else "Ocorrências abertas",
+                    com.logrota.app.ui.components.Estilo(Tm.RotaFg, Tm.RotaBg, Tm.RotaFill, Icons.Outlined.Feedback, "Ocorrências"), m) { ctx.ir("sup/ocorrencias") }
+            })
             Grade(listOf(
                 { m -> KpiCard("${n[StatusEntrega.PENDENTE]}", "Pendentes", estilo(StatusEntrega.PENDENTE), m) { ctx.ir("sup/entregas?filtro=PENDENTE") } },
                 { m -> KpiCard("${n[StatusEntrega.EM_ROTA]}", "Em rota", estilo(StatusEntrega.EM_ROTA), m) { ctx.ir("sup/entregas?filtro=EM_ROTA") } },
                 { m -> KpiCard("${n[StatusEntrega.CONCLUIDA]}", "Concluídas", estilo(StatusEntrega.CONCLUIDA), m) { ctx.ir("sup/entregas?filtro=CONCLUIDA") } },
-                { m -> KpiCard("${criticos.size}", if (criticos.size == 1) "Armazém crítico" else "Armazéns críticos", estilo(Nivel.CRITICO), m) { ctx.ir("sup/estoque") } },
+                quarto,
             ))
             PrimaryButton("Lançar nova entrega", { ctx.ir("sup/nova-entrega") }, Modifier.fillMaxWidth(), Icons.Outlined.Add, compacto = true)
-            SectionTitle("Últimos alertas", acao = "Ver todos") { ctx.ir("sup/estoque?aba=1") }
-            val ultimos = d.alertas.take(2)
-            if (ultimos.isEmpty()) AvisoInfo("Nenhum alerta de estoque.")
-            else TmCard(padding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) {
+            if (com.logrota.app.Recursos.almoxarifado) SectionTitle("Últimos alertas de lotação", acao = "Ver todos") { ctx.ir("sup/estoque?aba=1") }
+            val ultimos = if (com.logrota.app.Recursos.almoxarifado) d.alertas.take(2) else emptyList()
+            if (com.logrota.app.Recursos.almoxarifado && ultimos.isEmpty()) AvisoInfo("Nenhum alerta de lotação.")
+            else if (ultimos.isNotEmpty()) TmCard(padding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) {
                 ultimos.forEachIndexed { i, al ->
                     val a = d.armazem(al.armazemId)
                     Row(Modifier.fillMaxWidth().clickable { ctx.ir("sup/estoque?aba=1") }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -157,12 +166,15 @@ fun InicioScreen(ctx: TelaCtx) {
                     Icon(Icons.Outlined.ChevronRight, "Abrir ocorrências", tint = Tm.Subtle)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Atalho("Mapa", Icons.Outlined.Map, Modifier.weight(1f)) { ctx.aba("sup/mapa") }
-                Atalho("Entregas", Icons.Outlined.LocalShipping, Modifier.weight(1f)) { ctx.aba("sup/entregas") }
-                Atalho("Estoque", Icons.Outlined.Warehouse, Modifier.weight(1f)) { ctx.aba("sup/estoque") }
-                Atalho("Ocorrências", Icons.Outlined.Feedback, Modifier.weight(1f)) { ctx.ir("sup/ocorrencias") }
+            // Gratuito: 3 atalhos numa linha | Pro: 4 atalhos em 2 colunas (sem quebrar "Almoxarifado")
+            val atalhos = buildList<@Composable (Modifier) -> Unit> {
+                add { m -> Atalho("Mapa", Icons.Outlined.Map, m) { ctx.aba("sup/mapa") } }
+                add { m -> Atalho("Entregas", Icons.Outlined.LocalShipping, m) { ctx.aba("sup/entregas") } }
+                if (com.logrota.app.Recursos.almoxarifado) add { m -> Atalho("Almoxarifado", Icons.Outlined.Warehouse, m) { ctx.aba("sup/estoque") } }
+                add { m -> Atalho("Ocorrências", Icons.Outlined.Feedback, m) { ctx.ir("sup/ocorrencias") } }
             }
+            if (atalhos.size <= 3) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { atalhos.forEach { it(Modifier.weight(1f)) } }
+            else Grade(atalhos, colunasLargas = 4)
         }
     }
 }
@@ -272,7 +284,7 @@ fun DetalheSupervisorScreen(ctx: TelaCtx, id: String) {
         StatusStepper(e)
         GradeDados(listOf(
             Triple("Cliente", e.cliente, null), Triple("Carga", e.carga, null),
-            Triple("Origem", e.origemNome, null), Triple("Destino", a?.nome ?: "—", a?.let { { LevelChip(d.nivel(it)) } }),
+            Triple("Origem", e.origemNome, null), Triple("Destino", a?.nome ?: "—", if (com.logrota.app.Recursos.almoxarifado) a?.let { { LevelChip(d.nivel(it)) } } else null),
             Triple("Motorista", d.usuario(e.motoristaId)?.nome ?: "—", null),
             Triple("Veículo · Previsão", "${d.veiculo(e.veiculoId)?.placa ?: "—"} · ${previsaoTxt(e.previsao)}", null),
         ))
@@ -293,6 +305,10 @@ fun DetalheSupervisorScreen(ctx: TelaCtx, id: String) {
                         Text("${d.usuario(o.motoristaId)?.nome ?: ""} · ${quando(o.criadaEm)}${if (o.observacao.isNotBlank()) " · “${o.observacao}”" else ""}", fontSize = 12.sp, color = Tm.Muted)
                     }
                     SituacaoChip(o.situacao)
+                }
+                if (o.temFoto) {
+                    Spacer(Modifier.height(8.dp))
+                    com.logrota.app.ui.screens.FotoOcorrencia(ctx, o.id, Modifier.fillMaxWidth().height(150.dp))
                 }
                 if (o.situacao == SituacaoOcorrencia.ABERTA) {
                     Spacer(Modifier.height(8.dp))
@@ -353,14 +369,14 @@ fun RedirecionarScreen(ctx: TelaCtx, id: String) {
     val d = ctx.dados
     val e = d.entrega(id) ?: return
     var escolhido by rememberSaveable { mutableStateOf<String?>(null) }
-    val opcoes = d.armazens.sortedBy { it.percentual }
+    val opcoes = if (com.logrota.app.Recursos.almoxarifado) d.armazens.sortedBy { it.percentual } else d.armazens.sortedBy { it.nome }
     Tela(ctx, "Redirecionar #${e.numero}", ctx.abaSup("Entregas"), rodape = {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SecondaryButton("Cancelar", { ctx.voltar() }, Modifier.weight(1f))
             PrimaryButton("Confirmar", { escolhido?.let { a -> ctx.vm.redirecionar(e.id, a) { ctx.voltar() } } }, Modifier.weight(1f), Icons.Outlined.Check, enabled = escolhido != null)
         }
     }) {
-        Text(buildString { append("Novo destino para ${e.carga} (ocupação atual):") }, fontSize = 13.sp, color = Tm.Muted)
+        Text(if (com.logrota.app.Recursos.almoxarifado) "Novo destino para ${e.carga} (ocupação atual):" else "Novo destino para ${e.carga}:", fontSize = 13.sp, color = Tm.Muted)
         opcoes.forEach { a ->
             val atual = a.id == e.armazemId
             val on = escolhido == a.id
@@ -376,14 +392,16 @@ fun RedirecionarScreen(ctx: TelaCtx, id: String) {
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(a.nome, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (atual) Tm.Muted else Tm.Ink, modifier = Modifier.weight(1f))
-                            LevelChip(n)
+                            if (com.logrota.app.Recursos.almoxarifado) LevelChip(n)
                         }
                         Row {
-                            Text("${a.percentual}% ocupado · ${qtd(a.livre, a.unidade)} livres", fontSize = 12.sp, color = Tm.Muted, modifier = Modifier.weight(1f))
+                            Text(if (com.logrota.app.Recursos.almoxarifado) "${a.percentual}% ocupado · ${qtd(a.livre, a.unidade)} livres" else a.cidade, fontSize = 12.sp, color = Tm.Muted, modifier = Modifier.weight(1f))
                             if (atual) Text("Destino atual", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Tm.Muted)
                         }
-                        Spacer(Modifier.height(5.dp))
-                        OccupancyBar(a.percentual, n, altura = 6.dp, marcas = listOf(d.regras.limiteAtencao, d.regras.limiteCritico))
+                        if (com.logrota.app.Recursos.almoxarifado) {
+                            Spacer(Modifier.height(5.dp))
+                            OccupancyBar(a.percentual, n, altura = 6.dp, marcas = listOf(d.regras.limiteAtencao, d.regras.limiteCritico))
+                        }
                     }
                 }
             }
@@ -399,11 +417,12 @@ fun EstoqueAlertasScreen(ctx: TelaCtx, abaInicial: Int) {
     val uid = ctx.usuario?.uid ?: ""
     var aba by rememberSaveable { mutableIntStateOf(abaInicial) }
     val naoLidos = d.alertas.count { uid !in it.lidoPor }
-    Tela(ctx, "Estoque e alertas", ctx.abaSup("Estoque"), voltar = ctx.voltarSup(abaInicial == 0)) {
+    Tela(ctx, "Almoxarifado", ctx.abaSup("Almoxarifado"), voltar = ctx.voltarSup(abaInicial == 0)) {
         Abas(listOf("Armazéns", "Alertas"), aba, { aba = it }, badges = listOf(0, naoLidos))
         ComEstado(d.carregando, d.erro, ctx.vm::tentarNovamente) {
             if (aba == 0) {
-                Text("Ordenados por criticidade · toque para ver o detalhe", fontSize = 12.sp, color = Tm.Muted)
+                Text(if (ctx.perfil == Perfil.SUPERVISOR) "Lotação dos armazéns, da mais crítica à menor · toque para ver o detalhe e dar entrada ou saída"
+                    else "Ordenados por criticidade · toque para ver o detalhe", fontSize = 12.sp, color = Tm.Muted)
                 d.armazens.sortedByDescending { it.percentual }.forEach { a ->
                     val n = d.nivel(a)
                     TmCard(onClick = { ctx.ir("sup/armazem/${a.id}") }) {
@@ -451,14 +470,27 @@ fun EstoqueAlertasScreen(ctx: TelaCtx, abaInicial: Int) {
 fun ArmazemDetalheScreen(ctx: TelaCtx, id: String) {
     val d = ctx.dados
     val a = d.armazem(id)
-    Tela(ctx, a?.nomeCurto ?: "Armazém", ctx.abaSup("Estoque")) {
+    val supervisor = ctx.perfil == Perfil.SUPERVISOR
+    var movimento by rememberSaveable { mutableStateOf<com.logrota.app.data.TipoMov?>(null) }
+    Tela(ctx, a?.nomeCurto ?: "Armazém", ctx.abaSup("Almoxarifado"), rodape = if (a != null && supervisor) ({
+        // Somente o supervisor dá entrada e baixa no estoque
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SecondaryButton("Saída", { movimento = com.logrota.app.data.TipoMov.SAIDA }, Modifier.weight(1f), Icons.Outlined.Outbox, cor = Tm.CriticoFg)
+            PrimaryButton("Entrada", { movimento = com.logrota.app.data.TipoMov.ENTRADA }, Modifier.weight(1f), Icons.Outlined.MoveToInbox, variante = com.logrota.app.ui.components.Variante.VERDE)
+        }
+    }) else null) {
         if (a == null) { EmptyState(Icons.Outlined.Warehouse, "Armazém não encontrado", ""); return@Tela }
         ConteudoArmazem(a, d, null, null)
+        SectionTitle("Movimentações")
+        if (!supervisor) AvisoInfo("Entradas e saídas de produtos são registradas pelo supervisor.")
+        HistoricoMovimentacoes(ctx, d.movimentacoes.filter { it.armazemId == id }.sortedByDescending { it.em }.take(10))
         val previstas = d.entregas.filter { it.armazemId == id && it.status != StatusEntrega.CONCLUIDA }.sortedBy { it.previsao }
         SectionTitle("Entregas previstas (${previstas.size})")
         if (previstas.isEmpty()) Text("Nenhuma entrega a caminho.", color = Tm.Muted, fontSize = 13.sp)
         previstas.forEach { ItemEntregaSup(ctx, it) }
     }
+    val mv = movimento
+    if (a != null && mv != null) MovimentarEstoqueSheet(ctx, a, mv) { movimento = null }
 }
 
 // ---------------- T11 Ocorrências ----------------
@@ -494,6 +526,10 @@ fun OcorrenciasScreen(ctx: TelaCtx) {
                             Text("Observação do motorista", fontSize = 11.sp, color = Tm.Muted)
                             Text("“${o.observacao}”", fontSize = 14.sp)
                         }
+                    }
+                    if (o.temFoto) {
+                        Spacer(Modifier.height(8.dp))
+                        com.logrota.app.ui.screens.FotoOcorrencia(ctx, o.id, Modifier.fillMaxWidth().height(170.dp))
                     }
                     if (o.situacao == SituacaoOcorrencia.ABERTA) {
                         Spacer(Modifier.height(8.dp))

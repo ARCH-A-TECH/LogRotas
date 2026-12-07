@@ -21,16 +21,25 @@ Anote o modelo e a versão do Android de cada celular. Marque **OK**, **Falhou**
 | A6 | Os atalhos "Entrar como…" levam à tela inicial certa de cada perfil | todos | |
 | A7 | Avatar → Sair volta ao login | todos | |
 
+## 0. Versões (instale as duas no mesmo celular)
+| # | Teste | OK? |
+|---|---|---|
+| V1 | **Log Rota** (gratuito): nenhum perfil vê lotação, aba Almoxarifado, alertas de lotação nem limites de lotação | |
+| V2 | **Log Rota Pro**: selo "PRO" no login, aba **Almoxarifado**, entrada e saída de produtos, lotação dos armazéns | |
+| V3 | Gratuito → Mais (gerente): aparece o cartão "Módulo Almoxarifado – disponível na versão Pro" | |
+
 ## B. Motorista (até 3 toques por ação)
 | # | Teste | Celular | OK? |
 |---|---|---|---|
 | B1 | A próxima entrega aparece no topo, com o botão "Iniciar rota" visível sem rolar | 1 | |
 | B2 | "Iniciar rota" → a faixa fica laranja e a etapa "Em rota" mostra o horário | 1 | |
 | B3 | "Concluir entrega" só aparece com a entrega em rota e pede confirmação | 1 | |
-| B4 | "Ver estoque" mostra Araguaína 92% Crítico, com aviso e atalho para ocorrência | 1 | |
+| B4 | O motorista **não** vê ocupação de armazém: sem aba Estoque, sem percentual no detalhe nem no mapa | 1 | |
 | B5 | Reportar ocorrência: "Enviar" só habilita depois de escolher o tipo; o contador vai até 200 | 1 | |
 | B6 | Aba "Concluídas" lista as entregas concluídas | 1 | |
 | B7 | O motorista não vê entregas de outros motoristas | 1 e 2 | |
+| B7a | Ocorrência com **Tirar foto** (câmera) e com **Galeria**: a prévia aparece; "Trocar foto" e "Remover" funcionam | 1 | |
+| B7b | A foto aparece para a supervisora e abre em tela cheia ao tocar | 1 → 3 | |
 | B8 | Aba **Mapa**: mostra a rota da próxima entrega (origem → armazém), com previsão e distância | 1 | |
 | B9 | Depois de "Iniciar rota", o mapa mostra o caminhão e o campo "Faltam" | 1 | |
 | B10 | "Navegar" abre o Google Maps ou o Waze já com o destino | 1 | |
@@ -46,6 +55,9 @@ Anote o modelo e a versão do Android de cada celular. Marque **OK**, **Falhou**
 | C5 | Estoque: armazéns ordenados por criticidade; o toque abre o detalhe | 3 | |
 | C6 | Alertas: "Ver entregas (N)" filtra pelo armazém; "Marcar como lido" tira o badge | 3 | |
 | C7 | Ocorrências: "Marcar como tratada" move para a aba "Tratadas" | 3 | |
+| C7b | Armazém → **Entrada** de 500 t: a ocupação e o histórico mudam na hora | 3 | |
+| C7c | **Baixa** maior que o estoque daquele tipo é bloqueada; uma baixa válida reduz a ocupação | 3 | |
+| C7d | Gerente abre o armazém: vê o histórico, mas não tem os botões Entrada e Baixa | 4 | |
 | C8 | **Nova entrega**: "Lançar" sem preencher destaca os campos obrigatórios | 3 | |
 | C9 | Nova entrega com 40 t para o João (caminhão de 35 t) é bloqueada por capacidade | 3 | |
 | C10 | Lançar uma entrega válida → abre o detalhe com número novo e "Lançada e atribuída a…" | 3 | |
@@ -69,6 +81,8 @@ Anote o modelo e a versão do Android de cada celular. Marque **OK**, **Falhou**
 | E3 | Ana redireciona a #1031 para Guaraí → o novo destino aparece na hora no celular 2 | 3 → 2 | |
 | E4 | Roberto desativa Carlos → o celular 2 volta ao login com a mensagem de desativado | 4 → 2 | |
 | E5 | O mesmo usuário logado em 2 celulares, sem conflito | qualquer | |
+| E5b | João reporta uma ocorrência → os celulares 3 e 4 recebem a **notificação** e, ao tocar, abrem Ocorrências | 1 → 3, 4 | |
+| E5c | Regras de alerta → desligar "Supervisor" em Ocorrências → o celular 3 para de receber; o 4 continua | 4 → 3 | |
 | E6 | Ana lança uma entrega para o João → ela aparece na hora no celular 1, como pendente | 3 → 1 | |
 | E7 | Ana e Roberto lançam entregas quase juntos → os números não se repetem | 3 e 4 | |
 

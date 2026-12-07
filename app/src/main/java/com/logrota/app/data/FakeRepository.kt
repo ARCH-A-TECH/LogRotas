@@ -22,7 +22,8 @@ import kotlinx.coroutines.launch
  * Modo demonstração (offline): tudo em memória, no próprio aparelho.
  * O "banco" é compartilhado entre logins enquanto o app estiver aberto.
  */
-class FakeRepository : LogRotaRepository {
+/** @param almoxarifado true na versão Pro (lotação, entrada/saída e alertas de estoque). */
+class FakeRepository(private val almoxarifado: Boolean = com.logrota.app.Recursos.almoxarifado) : LogRotaRepository {
 
     private object Banco {
         val estado = MutableStateFlow(SeedData.montar(SeedData::uidDemo))
@@ -30,6 +31,8 @@ class FakeRepository : LogRotaRepository {
             SeedData.usuarios.forEach { put(it.usuario, SeedData.SENHA_PADRAO) }
         }
         val alertasNovos = MutableSharedFlow<Alerta>(extraBufferCapacity = 8)
+        val ocorrenciasNovas = MutableSharedFlow<Ocorrencia>(extraBufferCapacity = 8)
+        val fotos = mutableMapOf<String, ByteArray>()
         var seq = 100
     }
 
@@ -41,6 +44,7 @@ class FakeRepository : LogRotaRepository {
     private val _motivoSaida = MutableStateFlow<String?>(null)
     override val motivoSaida: StateFlow<String?> = _motivoSaida.asStateFlow()
     override val novosAlertas = Banco.alertasNovos.asSharedFlow()
+    override val novasOcorrencias = Banco.ocorrenciasNovas.asSharedFlow()
 
     override val dados: StateFlow<Dados> = combine(Banco.estado, _sessao) { d, u -> filtrar(d, u) }
         .stateIn(scope, SharingStarted.Eagerly, Dados())
@@ -67,6 +71,7 @@ class FakeRepository : LogRotaRepository {
             armazens = d.armazens.filter { it.id in destinos },
             ocorrencias = d.ocorrencias.filter { it.motoristaId == u.uid },
             alertas = emptyList(),
+            movimentacoes = emptyList(),
             usuarios = d.usuarios.filter { it.uid == u.uid },
             carregando = false,
         )
@@ -112,6 +117,10 @@ class FakeRepository : LogRotaRepository {
             if (!StatusRules.podeConcluir(e.status)) throw ErroApp.Regra("Só é possível concluir uma entrega em rota.")
             val agora = System.currentTimeMillis()
             val nova = e.copy(status = StatusEntrega.CONCLUIDA, historico = e.historico + EventoHistorico(StatusEntrega.CONCLUIDA, agora, u.uid))
+            if (!almoxarifado) {
+                // Versão gratuita: sem estoque, concluir só muda o status da entrega
+                return@update d.copy(entregas = d.entregas.map { if (it.id == e.id) nova else it })
+            }
             val a = d.armazem(e.armazemId)!!
             // Só soma se as unidades forem compatíveis (ex.: kg -> t); pallets não somam em armazém medido em toneladas.
             val somar = e.unidade.converter(e.quantidade, a.unidade) ?: 0.0
@@ -122,22 +131,32 @@ class FakeRepository : LogRotaRepository {
             if (AlertEngine.deveAlertar(a.nivelAtual, nivelNovo)) {
                 alerta = Alerta(proximoId("al"), a.id, armFinal.percentual, agora)
             }
+            val mov = if (somar > 0) Movimentacao(proximoId("m"), a.id, TipoMov.ENTRADA, e.tipo, somar, a.unidade, "Entrega #${e.numero}", u.uid, agora, OrigemMov.ENTREGA, e.id) else null
             d.copy(
                 entregas = d.entregas.map { if (it.id == e.id) nova else it },
                 armazens = d.armazens.map { if (it.id == a.id) armFinal else it },
                 alertas = listOfNotNull(alerta) + d.alertas,
+                movimentacoes = listOfNotNull(mov) + d.movimentacoes,
             )
         }
         alerta?.let { Banco.alertasNovos.tryEmit(it) }
         alerta
     }
 
-    override suspend fun reportarOcorrencia(entregaId: String, tipo: TipoOcorrencia, observacao: String) = runCatching {
+    override suspend fun reportarOcorrencia(entregaId: String, tipo: TipoOcorrencia, observacao: String, foto: ByteArray?) = runCatching {
         val u = eu()
         val e = Banco.estado.value.entrega(entregaId) ?: throw ErroApp.Generico("Entrega não encontrada.")
-        val o = Ocorrencia(proximoId("o"), tipo, observacao.trim().take(200), entregaId, e.motoristaId.takeIf { u.perfil != Perfil.MOTORISTA } ?: u.uid, System.currentTimeMillis())
+        if (foto != null && foto.size > FOTO_MAX_BYTES) throw ErroApp.Regra("Foto muito grande.")
+        val o = Ocorrencia(proximoId("o"), tipo, observacao.trim().take(200), entregaId, e.motoristaId.takeIf { u.perfil != Perfil.MOTORISTA } ?: u.uid,
+            System.currentTimeMillis(), temFoto = foto != null)
+        foto?.let { Banco.fotos[o.id] = it }
         Banco.estado.update { it.copy(ocorrencias = listOf(o) + it.ocorrencias) }
+        if (u.perfil == Perfil.MOTORISTA) Banco.ocorrenciasNovas.tryEmit(o)
         o
+    }
+
+    override suspend fun fotoOcorrencia(ocorrenciaId: String): Result<ByteArray?> = runCatching {
+        Banco.fotos[ocorrenciaId] ?: if (ocorrenciaId == "o1") FotoUtil.fotoExemplo().also { Banco.fotos["o1"] = it } else null
     }
 
     override suspend fun tratarOcorrencia(id: String) = runCatching {
@@ -236,6 +255,29 @@ class FakeRepository : LogRotaRepository {
         Banco.estado.update { d ->
             d.copy(veiculos = d.veiculos + v, usuarios = d.usuarios.map { if (it.uid == motoristaId) it.copy(veiculoId = v.id) else it })
         }
+    }
+
+    override suspend fun movimentarEstoque(armazemId: String, tipo: TipoMov, carga: TipoCarga, quantidade: Double, observacao: String): Result<Alerta?> = runCatching {
+        if (!almoxarifado) throw ErroApp.Regra("Módulo de almoxarifado disponível no Log Rota Pro.")
+        exigir(Perfil.SUPERVISOR)
+        val u = eu()
+        var alerta: Alerta? = null
+        Banco.estado.update { d ->
+            val a = d.armazem(armazemId) ?: throw ErroApp.Generico("Armazém não encontrado.")
+            com.logrota.app.domain.EstoqueRules.validar(a, tipo, carga, quantidade)?.let { throw ErroApp.Regra(it) }
+            val agora = System.currentTimeMillis()
+            val novo = com.logrota.app.domain.EstoqueRules.aplicar(a, tipo, carga, quantidade)
+            val nivel = OccupancyRules.nivel(novo.percentual, d.regras)
+            if (AlertEngine.deveAlertar(a.nivelAtual, nivel)) alerta = Alerta(proximoId("al"), a.id, novo.percentual, agora)
+            val mov = Movimentacao(proximoId("m"), a.id, tipo, carga, quantidade, a.unidade, observacao.trim().take(120), u.uid, agora)
+            d.copy(
+                armazens = d.armazens.map { if (it.id == a.id) novo.copy(nivelAtual = nivel) else it },
+                movimentacoes = listOf(mov) + d.movimentacoes,
+                alertas = listOfNotNull(alerta) + d.alertas,
+            )
+        }
+        alerta?.let { Banco.alertasNovos.tryEmit(it) }
+        alerta
     }
 
     override suspend fun salvarRegras(regras: RegrasAlerta) = runCatching {

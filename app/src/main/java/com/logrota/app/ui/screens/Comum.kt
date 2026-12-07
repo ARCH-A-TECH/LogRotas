@@ -29,6 +29,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -226,3 +230,39 @@ fun SeletorUnidade(selecionada: Int, onSelect: (Int) -> Unit, titulo: String) {
     }
 }
 
+
+/** Converte o JPEG em imagem para o Compose (fora da thread principal). */
+private suspend fun decodificar(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        runCatching { android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+    }
+
+/** Miniatura da foto (a partir dos bytes); toque abre em tela cheia. */
+@Composable
+fun FotoBytes(bytes: ByteArray, modifier: Modifier = Modifier, descricao: String = "Foto da ocorrência") {
+    val img by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, bytes) { value = decodificar(bytes) }
+    var cheia by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    Box(modifier.clip(RoundedCornerShape(10.dp)).background(Tm.Track).clickable { cheia = true }, contentAlignment = Alignment.Center) {
+        img?.let { androidx.compose.foundation.Image(it, descricao, Modifier.fillMaxWidth(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+            ?: androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), color = Tm.Brand, strokeWidth = 2.dp)
+    }
+    if (cheia && img != null) {
+        androidx.compose.ui.window.Dialog({ cheia = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().background(Color.Black).clickable { cheia = false }, contentAlignment = Alignment.Center) {
+                androidx.compose.foundation.Image(img!!, descricao, Modifier.fillMaxWidth(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                Text("Toque para fechar", color = Color.White, fontSize = 12.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp))
+            }
+        }
+    }
+}
+
+/** Foto de uma ocorrência já registrada: carregada sob demanda do repositório. */
+@Composable
+fun FotoOcorrencia(ctx: TelaCtx, ocorrenciaId: String, modifier: Modifier = Modifier) {
+    val bytes by androidx.compose.runtime.produceState<ByteArray?>(null, ocorrenciaId) { value = ctx.vm.fotoOcorrencia(ocorrenciaId) }
+    val b = bytes
+    if (b != null) FotoBytes(b, modifier)
+    else Box(modifier.clip(RoundedCornerShape(10.dp)).background(Tm.Track), contentAlignment = Alignment.Center) {
+        androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), color = Tm.Brand, strokeWidth = 2.dp)
+    }
+}

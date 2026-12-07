@@ -119,8 +119,13 @@ fun LoginScreen(ctx: TelaCtx) {
                         withStyle(SpanStyle(color = Tm.Brand)) { append("Log") }
                         withStyle(SpanStyle(color = Color(0xFF0284C7))) { append(" Rota") }
                     }, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp)
+                    if (com.logrota.app.Recursos.almoxarifado) {
+                        Spacer(Modifier.width(8.dp))
+                        Text("PRO", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Tm.LogoGradient).padding(horizontal = 8.dp, vertical = 3.dp))
+                    }
                 }
-                Text("Gestão de entregas e estoque em tempo real", color = Tm.Muted, textAlign = TextAlign.Center,
+                Text(if (com.logrota.app.Recursos.almoxarifado) "Gestão de entregas e estoque em tempo real" else "Gestão de entregas em tempo real", color = Tm.Muted, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 14.dp))
 
                 Text("Usuário", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Tm.Ink2)

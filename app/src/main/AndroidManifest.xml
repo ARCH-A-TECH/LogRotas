@@ -27,6 +27,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Fotos da câmera para a ocorrência (arquivo temporário no cache do app) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fotos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <service
             android:name=".data.push.LogRotaMessagingService"
             android:exported="false">

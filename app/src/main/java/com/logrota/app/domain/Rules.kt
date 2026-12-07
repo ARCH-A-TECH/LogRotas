@@ -52,6 +52,8 @@ object EntregaRules {
         n: com.logrota.app.data.NovaEntrega,
         dados: com.logrota.app.data.Dados,
         agora: Long = System.currentTimeMillis(),
+        /** Avisos de lotação só existem na versão Pro. */
+        almoxarifado: Boolean = true,
     ): Resultado {
         val erros = mutableMapOf<String, String>()
         val avisos = mutableListOf<String>()
@@ -72,12 +74,35 @@ object EntregaRules {
             if (naUnidadeDoVeiculo != null && naUnidadeDoVeiculo > v.capacidade + 1e-9)
                 erros["quantidade"] = "Acima da capacidade do veículo ${v.placa} (${com.logrota.app.data.formatQtd(v.capacidade, v.unidade)})."
         }
-        if (a != null) {
+        if (a != null && almoxarifado) {
             if (OccupancyRules.nivel(a.percentual, dados.regras) == com.logrota.app.data.Nivel.CRITICO)
                 avisos += "${a.nome} está em nível crítico (${a.percentual}%). Considere outro destino."
             if (n.quantidade > 0 && n.unidade.converter(n.quantidade, a.unidade) == null)
                 avisos += "A carga em ${n.unidade.sigla} não entra no cálculo de ocupação de ${a.nome}, que é medido em ${a.unidade.sigla}."
         }
         return Resultado(erros, avisos)
+    }
+}
+
+/** Entrada e baixa manual no estoque (somente supervisor). */
+object EstoqueRules {
+    /** Retorna a mensagem de erro, ou null se o movimento é válido. */
+    fun validar(a: com.logrota.app.data.Armazem, tipo: com.logrota.app.data.TipoMov, carga: com.logrota.app.data.TipoCarga, quantidade: Double): String? {
+        if (quantidade <= 0) return "Informe a quantidade."
+        return when (tipo) {
+            com.logrota.app.data.TipoMov.ENTRADA ->
+                if (a.ocupado + quantidade > a.capacidade + 1e-9) "Excede a capacidade: há só ${com.logrota.app.data.formatQtd(a.livre, a.unidade)} livres." else null
+            com.logrota.app.data.TipoMov.SAIDA -> {
+                val disponivel = a.porTipo[carga] ?: 0.0
+                if (quantidade > disponivel + 1e-9) "Só há ${com.logrota.app.data.formatQtd(disponivel, a.unidade)} de ${carga.rotulo.lowercase()} neste armazém." else null
+            }
+        }
+    }
+
+    /** Aplica o movimento ao armazém (não valida). */
+    fun aplicar(a: com.logrota.app.data.Armazem, tipo: com.logrota.app.data.TipoMov, carga: com.logrota.app.data.TipoCarga, quantidade: Double): com.logrota.app.data.Armazem {
+        val sinal = if (tipo == com.logrota.app.data.TipoMov.ENTRADA) 1 else -1
+        val porTipo = a.porTipo.toMutableMap().apply { put(carga, ((get(carga) ?: 0.0) + sinal * quantidade).coerceAtLeast(0.0)) }
+        return a.copy(ocupado = (a.ocupado + sinal * quantidade).coerceIn(0.0, a.capacidade.coerceAtLeast(a.ocupado)), porTipo = porTipo)
     }
 }

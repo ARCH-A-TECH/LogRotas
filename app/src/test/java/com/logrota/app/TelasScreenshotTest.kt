@@ -54,7 +54,7 @@ class TelasScreenshotTest {
             if (rule.onAllNodes(hasText(texto, substring = sub)).fetchSemanticsNodes().isNotEmpty()) return rule.onAllNodes(hasText(texto, substring = sub)).onFirst()
             ocioso()
         }
-        captureScreenRoboImage("build/outputs/telas/$pasta/ERRO_${texto.take(20)}.png")
+        captureScreenRoboImage("build/outputs/telas/$versao/$pasta/ERRO_${texto.take(20)}.png")
         throw AssertionError("Texto não encontrado: $texto")
     }
 
@@ -70,7 +70,10 @@ class TelasScreenshotTest {
         val n = no(texto, sub); runCatching { n.performScrollTo() }; ocioso(100); n.performClick(); ocioso(400)
     }
 
-    private fun foto(nome: String) { ocioso(600); captureScreenRoboImage("build/outputs/telas/$pasta/$nome.png") }
+    private val PRO = BuildConfig.MODULO_ALMOXARIFADO
+    private val versao = if (PRO) "pro" else "gratuito"
+    private fun foto(nome: String) { ocioso(600); captureScreenRoboImage("build/outputs/telas/$versao/$pasta/$nome.png") }
+    private fun ausente(texto: String) = assert(rule.onAllNodes(hasText(texto)).fetchSemanticsNodes().isEmpty()) { "Não deveria aparecer: $texto" }
 
     private fun sair() { desc("Menu do usuário").performClick(); ocioso(); clicar("Sair"); no("Atalhos de demonstração", sub = true) }
 
@@ -97,24 +100,33 @@ class TelasScreenshotTest {
         clicar("Iniciar rota"); no("Concluir entrega"); foto("T03_Detalhe_da_entrega")
         clicar("Ver rota no mapa"); no("Faltam", sub = true); foto("T03c_Mapa_motorista_em_rota"); desc("Voltar").performClick(); ocioso()
         clicar("Concluir entrega"); no("Concluir entrega #1024?"); foto("T03b_Confirmar_conclusao"); clicar("Cancelar")
-        clicar("Ver estoque"); no("Divisão por tipo de carga"); foto("T04_Estoque_do_destino")
-        clicar("Reportar ocorrência ›"); no("Qual é o problema?"); clicar("Armazém lotado")
-        no("Descreva o que aconteceu").performTextInput("Fila de 6 caminhões na descarga"); foto("T05_Reportar_ocorrencia")
+        clicar("Reportar ocorrência"); no("Qual é o problema?"); clicar("Armazém lotado")
+        no("Descreva o que aconteceu").performTextInput("Fila de 6 caminhões na descarga"); no("Tirar foto"); no("Galeria"); foto("T05_Reportar_ocorrencia")
         clicar("Enviar ocorrência"); no("Ocorrência enviada"); foto("T05b_Ocorrencia_enviada")
         sair()
 
         // Supervisor
-        clicar("Supervisor"); no("Últimos alertas"); foto("T06_Inicio_supervisor")
+        clicar("Supervisor"); no("Lançar nova entrega"); foto("T06_Inicio_supervisor")
+        if (!PRO) { ausente("Almoxarifado"); ausente("Armazém crítico") }
         clicar("Entregas", rolar = false); no("Motorista: ", sub = true); foto("T07_Entregas_supervisor")
         clicar("#1024 · Grãos Norte Ltda"); no("Reatribuir motorista"); foto("T08_Detalhe_reatribuicao")
         clicar("Reatribuir motorista"); no("Confirmar"); foto("T08c_Reatribuir_motorista"); clicar("Cancelar")
         clicar("Redirecionar armazém"); no("Destino atual"); clicar("Armazém Guaraí"); foto("T08b_Redirecionar_armazem")
         clicar("Confirmar"); ocioso(500)
         clicar("Mapa"); no("simuladas", sub = true); foto("T09_Mapa_de_rotas")
-        clicar("Estoque"); no("Ordenados por criticidade", sub = true); foto("T10_Estoque_e_alertas")
-        clicar("Alertas"); no("Ver entregas", sub = true); foto("T10b_Central_de_alertas")
-        clicar("Armazéns"); clicar("Araguaína"); no("Entregas previstas", sub = true); foto("T10c_Detalhe_armazem")
-        clicar("Início"); clicar("ocorrências abertas", sub = true, rolar = true); no("Abertas (", sub = true); foto("T11_Ocorrencias")
+        if (PRO) {
+            // Módulo Almoxarifado (só Log Rota Pro)
+            clicar("Almoxarifado"); no("Lotação dos armazéns", sub = true); foto("T10_Almoxarifado")
+            clicar("Alertas"); no("Ver entregas", sub = true); foto("T10b_Central_de_alertas")
+            clicar("Armazéns"); clicar("Araguaína"); no("Entregas previstas", sub = true); foto("T10c_Detalhe_armazem")
+            clicar("Entrada"); no("Entrada de produtos"); clicar("Alimentos"); no("Ex.: 100").performTextInput("500")
+            no("Ex.: Nota fiscal 4521, fornecedor").performTextInput("NF 7781 – Atacadão"); foto("T10d_Entrada_produtos")
+            clicar("Confirmar"); no("NF 7781 – Atacadão", sub = true); foto("T10e_Almoxarifado_atualizado")
+            clicar("Saída"); no("Saída de produtos"); clicar("Grãos · ", sub = true); no("Ex.: 100").performTextInput("99999")
+            clicar("Confirmar"); no("Só há", sub = true); foto("T10f_Saida_acima_do_estoque"); clicar("Cancelar")
+        } else ausente("Almoxarifado")
+        clicar("Início"); clicar("ocorrências abertas", sub = true, rolar = true); no("Abertas (", sub = true); desc("Foto da ocorrência"); foto("T11_Ocorrencias_com_foto")
+        desc("Foto da ocorrência").performClick(); ocioso(500); no("Toque para fechar"); foto("T11b_Foto_tela_cheia"); clicar("Toque para fechar")
 
         // Supervisor lança uma entrega nova para o João
         clicar("Início"); clicar("Lançar nova entrega"); no("Cliente e carga"); foto("T07b_Nova_entrega")
@@ -137,12 +149,17 @@ class TelasScreenshotTest {
         clicar("Novo usuário"); no("Senha inicial"); foto("T13b_Novo_usuario"); desc("Voltar").performClick(); ocioso()
         clicar("Relatórios"); no("Entregas por tipo de carga"); foto("T14_Relatorios_visuais")
         clicar("Mais"); no("Administração"); foto("T15a_Mais")
+        if (!PRO) { no("Módulo Almoxarifado"); ausente("Almoxarifado") }
         clicar("Cadastros"); no("Adicionar armazém"); foto("T15_Cadastros")
-        clicar("Adicionar armazém"); no("Como a capacidade é medida"); clicar("Metros cúbicos (m³)"); foto("T15c_Novo_armazem_unidade"); desc("Voltar").performClick(); ocioso()
+        clicar("Adicionar armazém")
+        if (PRO) { no("Como a capacidade é medida"); clicar("Metros cúbicos (m³)") } else { no("Cidade"); ausente("Como a capacidade é medida") }
+        foto("T15c_Novo_armazem"); desc("Voltar").performClick(); ocioso()
         clicar("Veículos (", sub = true); foto("T15d_Cadastros_veiculos"); clicar("Adicionar veículo"); no("Motorista vinculado"); foto("T15b_Novo_veiculo")
         clicar("Pallets"); no("Capacidade de carga (pallets)"); foto("T15e_Novo_veiculo_pallets")
         desc("Voltar").performClick(); ocioso(); desc("Voltar").performClick(); ocioso()
-        clicar("Regras de alerta"); no("Como os armazéns serão classificados"); foto("T16_Regras_de_alerta")
+        clicar("Regras de alerta"); no("Ocorrências reportadas pelos motoristas")
+        if (PRO) no("Como os armazéns serão classificados") else ausente("Como os armazéns serão classificados")
+        foto("T16_Regras_de_alerta")
     }
 
     @Test @Config(qualifiers = "w360dp-h800dp-xxhdpi")

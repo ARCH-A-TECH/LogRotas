@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Warehouse
@@ -181,10 +182,15 @@ fun PainelScreen(ctx: TelaCtx) {
         Text("Olá, ${ctx.usuario?.primeiroNome ?: ""}", fontSize = 21.sp, fontWeight = FontWeight.Bold)
         SegmentedControl(ReportData.Periodo.entries.map { it.rotulo }, periodo, { periodo = it })
         ComEstado(d.carregando, d.erro, ctx.vm::tentarNovamente) {
+            // Pro: ocupação média dos armazéns | Gratuito: ocorrências abertas
+            val abertas = d.ocorrencias.count { it.situacao == com.logrota.app.data.SituacaoOcorrencia.ABERTA }
+            val terceiroKpi: @Composable (Modifier) -> Unit = if (com.logrota.app.Recursos.almoxarifado)
+                ({ m -> KpiGerente(Icons.Outlined.Warehouse, "$ocupMedia", "%", "Ocupação média", m) })
+            else ({ m -> KpiGerente(Icons.Outlined.Feedback, "$abertas", "", "Ocorrências abertas", m) })
             Grade(listOf(
                 { m -> KpiGerente(Icons.Outlined.Timer, "${r.noPrazoPct}", "%", "Entregas no prazo", m) },
                 { m -> KpiGerente(Icons.Outlined.Schedule, "${r.esperaMin}", " min", "Tempo médio de espera", m) },
-                { m -> KpiGerente(Icons.Outlined.Warehouse, "$ocupMedia", "%", "Ocupação média", m) },
+                terceiroKpi,
                 { m -> KpiGerente(Icons.Outlined.Inventory2, "$total", "", "Total de entregas", m) },
             ))
             TmCard {
@@ -211,7 +217,7 @@ fun PainelScreen(ctx: TelaCtx) {
                     }
                 }
             }
-            TmCard {
+            if (com.logrota.app.Recursos.almoxarifado) TmCard {
                 Text("Ocupação por armazém (agora)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Spacer(Modifier.height(6.dp))
                 d.armazens.sortedByDescending { it.percentual }.forEach { a ->
@@ -417,8 +423,8 @@ fun RelatoriosScreen(ctx: TelaCtx) {
             r.porTipo.forEach { (g, v) -> BarraH(g.curto, v.toFloat(), max * 1.15f, corTipo(g), "$v · ${v * 100 / tot}%") }
             Conclusao(r.conclusoes[2])
         }
-        // 4) Ocupação média
-        TmCard {
+        // 4) Ocupação média (só Log Rota Pro)
+        if (com.logrota.app.Recursos.almoxarifado) TmCard {
             Text("Ocupação média por armazém", fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Spacer(Modifier.height(6.dp))
             r.ocupacaoPorArmazem.forEach { (n, v) ->
@@ -445,11 +451,26 @@ fun MaisScreen(ctx: TelaCtx) {
         SectionTitle("Operação")
         Link(Icons.Outlined.LocalShipping, "Entregas", "Todas as entregas, com filtros") { ctx.ir("sup/entregas") }
         Link(Icons.Outlined.Map, "Mapa de rotas", "Caminhões em rota (posições simuladas)") { ctx.ir("sup/mapa") }
-        Link(Icons.Outlined.Warehouse, "Estoque e alertas", "Ocupação dos armazéns e central de alertas") { ctx.ir("sup/estoque") }
+        if (com.logrota.app.Recursos.almoxarifado) Link(Icons.Outlined.Warehouse, "Almoxarifado", "Lotação dos armazéns, entradas e saídas e alertas") { ctx.ir("sup/estoque") }
         Link(Icons.Outlined.Feedback, "Ocorrências", "Abertas e tratadas") { ctx.ir("sup/ocorrencias") }
         SectionTitle("Administração")
         Link(Icons.Outlined.Inventory2, "Cadastros", "Armazéns e veículos") { ctx.ir("ger/cadastros") }
-        Link(Icons.Outlined.Tune, "Regras de alerta", "Limites de ocupação e notificações") { ctx.ir("ger/regras") }
+        Link(Icons.Outlined.Tune, "Regras de alerta", if (com.logrota.app.Recursos.almoxarifado) "Limites de lotação e notificações" else "Notificações de ocorrências") { ctx.ir("ger/regras") }
+        if (!com.logrota.app.Recursos.almoxarifado) {
+            SectionTitle("Log Rota Pro")
+            TmCard(fundo = Tm.BrandSoft, borda = BorderStroke(1.dp, Tm.Brand.copy(alpha = 0.3f))) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color.White), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Lock, null, tint = Tm.Brand)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Módulo Almoxarifado", fontWeight = FontWeight.Bold)
+                        Text("Lotação dos armazéns, entrada e saída de produtos e alertas de lotação. Disponível na versão Pro.", fontSize = 12.sp, color = Tm.Ink2)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -481,8 +502,9 @@ fun CadastrosScreen(ctx: TelaCtx, abaInicial: Int) {
                 TmCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Warehouse, null, tint = Tm.Brand); Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) { Text(a.nome, fontWeight = FontWeight.Bold, fontSize = 14.sp); Text("${a.cidade} · ${qtd(a.capacidade, a.unidade)}", fontSize = 12.sp, color = Tm.Muted) }
-                        LevelChip(d.nivel(a), texto = "${a.percentual}%")
+                        Column(Modifier.weight(1f)) { Text(a.nome, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(if (com.logrota.app.Recursos.almoxarifado) "${a.cidade} · ${qtd(a.capacidade, a.unidade)}" else a.cidade, fontSize = 12.sp, color = Tm.Muted) }
+                        if (com.logrota.app.Recursos.almoxarifado) LevelChip(d.nivel(a), texto = "${a.percentual}%")
                     }
                 }
             } else {
@@ -514,7 +536,9 @@ fun NovoArmazemScreen(ctx: TelaCtx) {
             SecondaryButton("Cancelar", { ctx.voltar() }, Modifier.weight(1f))
             PrimaryButton("Salvar", {
                 tentou = true
-                if (nome.isNotBlank() && cidade.isNotBlank() && (capNum ?: 0.0) > 0) ctx.vm.salvarArmazem(nome, cidade, capNum!!, u) { ctx.voltar() }
+                // Gratuito: o armazém é só um destino (sem capacidade/lotação)
+                if (nome.isNotBlank() && cidade.isNotBlank() && (!com.logrota.app.Recursos.almoxarifado || (capNum ?: 0.0) > 0))
+                    ctx.vm.salvarArmazem(nome, cidade, if (com.logrota.app.Recursos.almoxarifado) capNum!! else 0.0, u) { ctx.voltar() }
             }, Modifier.weight(1f), Icons.Outlined.Check)
         }
     }) {
@@ -522,9 +546,11 @@ fun NovoArmazemScreen(ctx: TelaCtx) {
             teclado = KeyboardOptions(capitalization = KeyboardCapitalization.Words))
         CampoTexto(cidade, { cidade = it }, "Ex.: Gurupi – TO", rotulo = "Cidade", erro = if (tentou && cidade.isBlank()) "Informe a cidade." else null,
             teclado = KeyboardOptions(capitalization = KeyboardCapitalization.Words))
-        SeletorUnidade(unidade, { unidade = it }, "Como a capacidade é medida")
-        CampoTexto(cap, { cap = it.filter { c -> c.isDigit() || c == '.' || c == ',' } }, "Ex.: ${exemplo(u, armazem = true)}", rotulo = "Capacidade (${u.sigla})",
-            erro = if (tentou && (capNum ?: 0.0) <= 0) "Informe a capacidade em ${u.rotulo.substringBefore(" (").lowercase()}." else null, teclado = KeyboardOptions(keyboardType = KeyboardType.Number))
+        if (com.logrota.app.Recursos.almoxarifado) {
+            SeletorUnidade(unidade, { unidade = it }, "Como a capacidade é medida")
+            CampoTexto(cap, { cap = it.filter { c -> c.isDigit() || c == '.' || c == ',' } }, "Ex.: ${exemplo(u, armazem = true)}", rotulo = "Capacidade (${u.sigla})",
+                erro = if (tentou && (capNum ?: 0.0) <= 0) "Informe a capacidade em ${u.rotulo.substringBefore(" (").lowercase()}." else null, teclado = KeyboardOptions(keyboardType = KeyboardType.Number))
+        }
     }
 }
 
@@ -581,13 +607,27 @@ fun RegrasScreen(ctx: TelaCtx) {
     var critico by rememberSaveable(atual) { mutableFloatStateOf(atual.limiteCritico.toFloat()) }
     var pushSup by rememberSaveable(atual) { mutableStateOf(atual.pushSupervisor) }
     var pushGer by rememberSaveable(atual) { mutableStateOf(atual.pushGerente) }
+    var ocSup by rememberSaveable(atual) { mutableStateOf(atual.ocorrenciaSupervisor) }
+    var ocGer by rememberSaveable(atual) { mutableStateOf(atual.ocorrenciaGerente) }
     val a = atencao.toInt(); val c = critico.toInt()
-    val valido = OccupancyRules.limitesValidos(a, c)
-    val novo = RegrasAlerta(a, c, pushSup, pushGer)
+    val pro = com.logrota.app.Recursos.almoxarifado
+    val valido = !pro || OccupancyRules.limitesValidos(a, c)
+    val novo = RegrasAlerta(a, c, pushSup, pushGer, ocSup, ocGer)
 
     Tela(ctx, "Regras de alerta", "Mais", rodape = {
         PrimaryButton("Salvar alterações", { ctx.vm.salvarRegras(novo) }, Modifier.fillMaxWidth(), Icons.Outlined.Check, enabled = valido && novo != atual)
     }) {
+        // Notificações de ocorrência (as duas versões)
+        SectionTitle("Ocorrências reportadas pelos motoristas")
+        Text("Quem recebe uma notificação no celular quando um motorista reporta uma ocorrência (atraso, problema no caminhão etc.).",
+            fontSize = 12.sp, color = Tm.Muted)
+        TmCard(padding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+            Chave(Icons.Outlined.AssignmentInd, "Supervisor", ocSup, "Recebe cada nova ocorrência") { ocSup = it }
+            HorizontalDivider(color = Tm.Line)
+            Chave(Icons.Outlined.WorkOutline, "Gerente", ocGer, "Recebe cada nova ocorrência") { ocGer = it }
+        }
+        if (pro) {
+        SectionTitle("Lotação dos armazéns (Almoxarifado)")
         TmCard {
             Limite("Limite de atenção", a, com.logrota.app.data.Nivel.ATENCAO, atencao) { atencao = it }
             Spacer(Modifier.height(8.dp))
@@ -615,15 +655,16 @@ fun RegrasScreen(ctx: TelaCtx) {
             val prev = ctx.dados.armazens.map { it.nomeCurto.replace(" do Tocantins", "") to OccupancyRules.nivel(it.percentual, novo) }
             Text(prev.joinToString(" · ") { "${it.first}: ${it.second.rotulo}" }, fontSize = 12.sp, color = Tm.Ink2)
         }
-        SectionTitle("Notificações push por perfil")
+        Text("Quem recebe a notificação quando um armazém passa para o nível crítico:", fontSize = 12.sp, color = Tm.Muted)
         TmCard(padding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-            Chave(Icons.Outlined.AssignmentInd, "Supervisor", pushSup) { pushSup = it }
+            Chave(Icons.Outlined.AssignmentInd, "Supervisor", pushSup, "Recebe alerta de lotação crítica") { pushSup = it }
             HorizontalDivider(color = Tm.Line)
-            Chave(Icons.Outlined.WorkOutline, "Gerente", pushGer) { pushGer = it }
+            Chave(Icons.Outlined.WorkOutline, "Gerente", pushGer, "Recebe alerta de lotação crítica") { pushGer = it }
+        }
         }
         Row(verticalAlignment = Alignment.Top) {
             Icon(Icons.Outlined.NotificationsActive, null, tint = Tm.Subtle, modifier = Modifier.size(14.dp))
-            Text(" Motoristas não recebem alertas de estoque. Eles consultam o armazém de destino na entrega.", fontSize = 12.sp, color = Tm.Muted)
+            Text(" Motoristas não recebem essas notificações.", fontSize = 12.sp, color = Tm.Muted)
         }
     }
 }
@@ -641,10 +682,10 @@ private fun Limite(t: String, v: Int, n: com.logrota.app.data.Nivel, valor: Floa
 }
 
 @Composable
-private fun Chave(ic: ImageVector, t: String, v: Boolean, on: (Boolean) -> Unit) {
+private fun Chave(ic: ImageVector, t: String, v: Boolean, ligado: String, on: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(ic, null, tint = Tm.Brand); Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) { Text(t, fontWeight = FontWeight.Bold); Text(if (v) "Recebe alerta de nível crítico" else "Não recebe alertas", fontSize = 12.sp, color = Tm.Muted) }
+        Column(Modifier.weight(1f)) { Text(t, fontWeight = FontWeight.Bold); Text(if (v) ligado else "Não recebe", fontSize = 12.sp, color = Tm.Muted) }
         Switch(v, on, colors = SwitchDefaults.colors(checkedTrackColor = Tm.Brand))
     }
 }

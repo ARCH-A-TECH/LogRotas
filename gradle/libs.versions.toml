@@ -10,6 +10,7 @@ firebaseBom = "33.7.0"
 googleServices = "4.4.2"
 osmdroid = "6.1.20"
 splashscreen = "1.0.1"
+exifinterface = "1.3.7"
 coroutines = "1.9.0"
 junit = "4.13.2"
 robolectric = "4.14.1"
@@ -31,6 +32,7 @@ androidx-material3-window = { group = "androidx.compose.material3", name = "mate
 androidx-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
 androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigation" }
 androidx-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "splashscreen" }
+androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
 firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore" }

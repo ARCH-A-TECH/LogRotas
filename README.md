@@ -2,6 +2,44 @@
 
 Aplicativo de gestão de entregas e estoque em tempo real para **qualquer área de logística** (grãos, alimentos, bebidas, materiais de construção, eletrônicos, químicos e carga geral), com três perfis: Motorista, Supervisor e Gerente. Nasceu do Grand Prix SENAI 2026.2 (caso AgroTocantins Logística).
 
+## Versões do app (mesmo código, dois APKs)
+
+| | **Log Rota** (gratuito) | **Log Rota Pro** (pago) |
+|---|---|---|
+| Pacote | `com.logrota.app` | `com.logrota.app.pro` |
+| Entregas, lançamento, mapa, rotas do motorista | ✅ | ✅ |
+| Ocorrências com **foto** + **notificação** para supervisor e gerente | ✅ | ✅ |
+| Usuários, cadastros, relatórios de entregas | ✅ | ✅ |
+| **Módulo Almoxarifado**: lotação de cada armazém, **entrada e saída de produtos**, histórico | ❌ | ✅ |
+| Alertas de lotação crítica (push) e limites de lotação nas Regras de alerta | ❌ | ✅ |
+
+Na versão gratuita não aparece nenhuma informação de estoque: o armazém é apenas o destino da entrega (nome e cidade). O gerente vê, em **Mais**, um cartão apresentando o Módulo Almoxarifado da versão Pro. As duas versões podem ficar instaladas lado a lado no mesmo celular.
+
+**Gerar os APKs:**
+```bash
+./gradlew assembleGratuitoDebug assembleProDebug
+```
+Saída: `app/build/outputs/apk/gratuito/debug/app-gratuito-debug.apk` e `app/build/outputs/apk/pro/debug/app-pro-debug.apk`.
+No Android Studio, escolha a versão em **Build Variants** (`gratuitoDebug` ou `proDebug`).
+
+**Firebase com as duas versões:** no mesmo projeto Firebase, adicione **dois apps Android**, com os pacotes `com.logrota.app` e `com.logrota.app.pro`, e baixe o `google-services.json` **depois** de cadastrar os dois (o arquivo passa a conter os dois apps). Os dois APKs compartilham o mesmo banco: a versão gratuita só não mostra nem altera o estoque.
+
+**Novidades da versão 0.5**
+- **Foto na ocorrência:** o motorista pode **tirar uma foto** ou escolher da **galeria** ao reportar uma ocorrência. O app corrige a rotação e reduz a foto (no máx. 1280 px, cerca de 150–400 KB). Supervisor e gerente veem a foto na lista de ocorrências e no detalhe da entrega, e ela abre em tela cheia ao tocar.
+  - Como o Firebase Storage exige o plano pago (Blaze), a foto fica no **Firestore**, em Base64, num documento separado (`fotos/{id}`). Assim a lista de ocorrências continua leve. As regras de segurança limitam o tamanho e só deixam o motorista anexar foto na própria ocorrência.
+- **Notificação de ocorrência:** quando um motorista reporta uma ocorrência, **supervisor e gerente recebem um push** com o tipo, o motorista, a entrega, a observação e a indicação "com foto". Tocar na notificação abre a tela de Ocorrências. Com o app aberto, aparece um banner no topo.
+  - Quem recebe é definido em **Mais → Regras de alerta → Ocorrências reportadas pelos motoristas**, aproveitando a tela de regras.
+  - O relay ganhou a rota `POST /notify-ocorrencia`: ele lê a ocorrência no Firestore e só aceita o aviso de quem a reportou. **Publique o Worker de novo** (`npx wrangler deploy`).
+- Na versão Pro, "Estoque" passou a se chamar **Almoxarifado**, e "Baixa" virou **Saída**.
+
+**Novidades da versão 0.4**
+- **Entrada e baixa no estoque (somente o supervisor):** em Estoque, toque no armazém e use os botões **Entrada** ou **Baixa** no rodapé. Basta escolher o tipo de carga, digitar a quantidade (na unidade do armazém) e, se quiser, uma observação (nota fiscal, cliente, motivo). Antes de confirmar aparece a prévia da ocupação (ex.: 92% → 93%).
+  - Validações: a entrada não pode passar da capacidade, e a baixa não pode ser maior que o estoque daquele tipo de carga.
+  - A ocupação, a divisão por tipo e o nível são atualizados **na hora**, em todas as telas e celulares. Se a entrada levar o armazém ao nível crítico, gera o alerta e o push, como numa entrega.
+  - **Histórico de movimentações** no detalhe do armazém: entradas e baixas manuais, e entradas automáticas geradas ao concluir uma entrega.
+  - O gerente vê o histórico, mas não lança. As regras do Firestore garantem que só o supervisor grava movimentos manuais e que o histórico não pode ser alterado.
+- **Motorista sem informações de armazenamento:** saíram a aba Estoque, o cartão de ocupação do destino e os percentuais e cores de nível no mapa. O motorista vê apenas o nome do destino.
+
 **Novidades da versão 0.3**
 - **Lançamento de entregas pelo supervisor** (o gerente também pode): botão **"Nova entrega"** na aba Entregas e **"Lançar nova entrega"** no Início. O formulário tem cliente, tipo de carga, descrição, unidade e quantidade, cidade e local de coleta, armazém de destino (com a ocupação de cada um), motorista (com veículo, capacidade e entregas abertas) e previsão (hoje ou amanhã + horário).
   - Validações: campos obrigatórios, motorista ativo, previsão no futuro e **carga acima da capacidade do veículo** (convertendo unidades compatíveis, ex.: 30.000 kg cabem num caminhão de 35 t).

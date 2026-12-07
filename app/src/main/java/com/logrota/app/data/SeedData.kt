@@ -92,7 +92,7 @@ object SeedData {
         )
 
         val ocorrencias = listOf(
-            Ocorrencia("o1", TipoOcorrencia.ATRASO, "Trânsito parado na BR-153 por obra", "e1028", carlos, hoje(8, 45)),
+            Ocorrencia("o1", TipoOcorrencia.ATRASO, "Trânsito parado na BR-153 por obra", "e1028", carlos, hoje(8, 45), temFoto = true),
             Ocorrencia("o2", TipoOcorrencia.PROBLEMA_CAMINHAO, "Pneu furado na TO-222", "e1032", pedro, hoje(16, 20, 1),
                 SituacaoOcorrencia.TRATADA, ana, hoje(17, 5, 1)),
             Ocorrencia("o3", TipoOcorrencia.ATRASO, "Chuva forte na estrada de terra", "e1033", rafael, hoje(10, 15, 2),
@@ -111,7 +111,18 @@ object SeedData {
             Alerta("al3", "a_araguaina", 86, hoje(11, 30, 2), listOf(ana, uid("roberto.mendes"))),
         )
 
-        return Dados(users, armazens, veiculos, entregas, ocorrencias, alertas, RegrasAlerta(), carregando = false)
+        val movimentacoes = listOf(
+            Movimentacao("m8", "a_palmas", TipoMov.SAIDA, TipoCarga.QUIMICOS, 900.0, Unidade.METRO_CUBICO, "Abastecimento de postos da região", ana, hoje(9, 5)),
+            Movimentacao("m7", "a_colinas", TipoMov.ENTRADA, TipoCarga.BEBIDAS, 30.0, Unidade.PALLET, "Entrega #1033", rafael, hoje(8, 55), OrigemMov.ENTREGA, "e1033"),
+            Movimentacao("m6", "a_araguaina", TipoMov.ENTRADA, TipoCarga.GRAOS, 31.0, Unidade.TONELADA, "Entrega #1032", pedro, hoje(8, 35), OrigemMov.ENTREGA, "e1032"),
+            Movimentacao("m4", "a_colinas", TipoMov.SAIDA, TipoCarga.BEBIDAS, 60.0, Unidade.PALLET, "Pedido Distribuidora Rio Lontra", ana, hoje(8, 30)),
+            Movimentacao("m5", "a_guarai", TipoMov.ENTRADA, TipoCarga.CONSTRUCAO, 20.0, Unidade.TONELADA, "Entrega #1026", joao, hoje(8, 14), OrigemMov.ENTREGA, "e1026"),
+            Movimentacao("m3", "a_colinas", TipoMov.ENTRADA, TipoCarga.ALIMENTOS, 120.0, Unidade.PALLET, "Recebimento do CD Norte", ana, hoje(7, 40)),
+            Movimentacao("m2", "a_araguaina", TipoMov.SAIDA, TipoCarga.GRAOS, 800.0, Unidade.TONELADA, "Expedição para o porto", ana, hoje(17, 10, 1)),
+            Movimentacao("m1", "a_araguaina", TipoMov.ENTRADA, TipoCarga.GRAOS, 1200.0, Unidade.TONELADA, "Recebimento de safra – NF 4521", ana, hoje(14, 20, 1)),
+        )
+
+        return Dados(users, armazens, veiculos, entregas, ocorrencias, alertas, RegrasAlerta(), movimentacoes = movimentacoes, carregando = false)
     }
 }
 

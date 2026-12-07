@@ -31,13 +31,19 @@ interface LogRotaRepository {
     /** Alertas novos gerados após o login (para o banner no topo). */
     val novosAlertas: SharedFlow<Alerta>
 
+    /** Ocorrências novas reportadas por motoristas após o login (banner para supervisor e gerente). */
+    val novasOcorrencias: SharedFlow<Ocorrencia>
+
     suspend fun entrar(usuario: String, senha: String): Result<Usuario>
     suspend fun sair()
     fun tentarNovamente()
 
     suspend fun iniciarRota(entregaId: String): Result<Unit>
     suspend fun concluirEntrega(entregaId: String): Result<Alerta?>
-    suspend fun reportarOcorrencia(entregaId: String, tipo: TipoOcorrencia, observacao: String): Result<Ocorrencia>
+    /** [foto]: JPEG já comprimido (opcional). */
+    suspend fun reportarOcorrencia(entregaId: String, tipo: TipoOcorrencia, observacao: String, foto: ByteArray? = null): Result<Ocorrencia>
+    /** Carrega a foto de uma ocorrência sob demanda (não vem junto com a lista). */
+    suspend fun fotoOcorrencia(ocorrenciaId: String): Result<ByteArray?>
     suspend fun tratarOcorrencia(id: String): Result<Unit>
     suspend fun marcarAlertaLido(id: String): Result<Unit>
     suspend fun reatribuir(entregaId: String, motoristaId: String): Result<Unit>
@@ -51,6 +57,9 @@ interface LogRotaRepository {
     suspend fun salvarArmazem(nome: String, cidade: String, capacidade: Double, unidade: Unidade): Result<Unit>
     suspend fun salvarVeiculo(placa: String, capacidade: Double, unidade: Unidade, motoristaId: String?): Result<Unit>
     suspend fun salvarRegras(regras: RegrasAlerta): Result<Unit>
+
+    /** Entrada ou baixa manual no estoque. Somente o supervisor. Retorna o alerta gerado, se o armazém ficar crítico. */
+    suspend fun movimentarEstoque(armazemId: String, tipo: TipoMov, carga: TipoCarga, quantidade: Double, observacao: String): Result<Alerta?>
 
     /** Cria (ou restaura) todos os dados de demonstração da seção 3. */
     suspend fun popularDados(progresso: (String) -> Unit = {}): Result<Unit>

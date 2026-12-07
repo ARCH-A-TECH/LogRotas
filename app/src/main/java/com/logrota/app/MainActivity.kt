@@ -56,6 +56,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun tratarIntent(i: Intent?) {
-        if (i?.getStringExtra(Notificacoes.EXTRA_ABRIR) == Notificacoes.ABRIR_ALERTAS) vm.abrirAlertas.value = true
+        when (i?.getStringExtra(Notificacoes.EXTRA_ABRIR)) {
+            Notificacoes.ABRIR_ALERTAS -> if (Recursos.almoxarifado) vm.abrirTela.value = "sup/estoque?aba=1"
+            Notificacoes.ABRIR_OCORRENCIAS -> vm.abrirTela.value = "sup/ocorrencias"
+        }
     }
 }

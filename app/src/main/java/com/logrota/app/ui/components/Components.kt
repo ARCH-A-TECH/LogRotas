@@ -380,15 +380,13 @@ fun itensNav(p: Perfil): List<ItemNav> = when (p) {
     Perfil.MOTORISTA -> listOf(
         ItemNav("Entregas", Icons.Outlined.Inventory2, "mot/entregas"),
         ItemNav("Mapa", Icons.Outlined.Map, "mot/mapa"),
-        ItemNav("Estoque", Icons.Outlined.Warehouse, "mot/estoque"),
         ItemNav("Ocorrência", Icons.Outlined.WarningAmber, "mot/ocorrencia"),
     )
     Perfil.SUPERVISOR -> listOf(
         ItemNav("Início", Icons.Outlined.House, "sup/inicio"),
         ItemNav("Entregas", Icons.Outlined.LocalShipping, "sup/entregas"),
         ItemNav("Mapa", Icons.Outlined.Map, "sup/mapa"),
-        ItemNav("Estoque", Icons.Outlined.Warehouse, "sup/estoque"),
-    )
+    ) + (if (com.logrota.app.Recursos.almoxarifado) listOf(ItemNav("Almoxarifado", Icons.Outlined.Warehouse, "sup/estoque")) else emptyList())
     Perfil.GERENTE -> listOf(
         ItemNav("Painel", Icons.Outlined.Dashboard, "ger/painel"),
         ItemNav("Usuários", Icons.Outlined.People, "ger/usuarios"),
@@ -411,7 +409,7 @@ fun BottomNavBar(perfil: Perfil, ativo: String?, onSelect: (String) -> Unit) {
                     Box(Modifier.width(48.dp).height(3.dp).clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp)).background(if (on) Tm.Brand else Color.Transparent))
                     Spacer(Modifier.height(8.dp))
                     Icon(item.icon, null, tint = if (on) Tm.Brand else Tm.Muted, modifier = Modifier.size(24.dp))
-                    Text(item.rotulo, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                    Text(item.rotulo, fontSize = if (item.rotulo.length > 10) 10.5.sp else 12.sp, letterSpacing = if (item.rotulo.length > 10) (-0.2).sp else 0.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
                         color = if (on) Tm.Brand else Tm.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp, bottom = 6.dp, start = 2.dp, end = 2.dp))
                 }
@@ -546,7 +544,7 @@ fun SimulatedPushBanner(titulo: String, texto: String, visivel: Boolean, onClick
                 LogoMark(24.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Log Rota · agora", fontSize = 11.sp, color = Tm.Muted)
+                    Text("${com.logrota.app.Recursos.nomeApp} · agora", fontSize = 11.sp, color = Tm.Muted)
                     Text(titulo, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(texto, fontSize = 13.sp, color = Tm.Ink2)
                 }

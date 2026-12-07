@@ -107,6 +107,7 @@ data class Ocorrencia(
     val situacao: SituacaoOcorrencia = SituacaoOcorrencia.ABERTA,
     val tratadaPor: String? = null,
     val tratadaEm: Long? = null,
+    val temFoto: Boolean = false,
 )
 
 data class Alerta(
@@ -120,8 +121,32 @@ data class Alerta(
 data class RegrasAlerta(
     val limiteAtencao: Int = 70,
     val limiteCritico: Int = 85,
+    /** Push de lotação crítica (só Log Rota Pro). */
     val pushSupervisor: Boolean = true,
     val pushGerente: Boolean = true,
+    /** Push de nova ocorrência reportada pelo motorista (as duas versões). */
+    val ocorrenciaSupervisor: Boolean = true,
+    val ocorrenciaGerente: Boolean = true,
+)
+
+enum class TipoMov(val rotulo: String) { ENTRADA("Entrada"), SAIDA("Saída") }
+
+/** Origem do movimento: lançado à mão pelo supervisor ou gerado ao concluir uma entrega. */
+enum class OrigemMov { MANUAL, ENTREGA }
+
+/** Entrada ou baixa no estoque de um armazém. A quantidade está sempre na unidade do armazém. */
+data class Movimentacao(
+    val id: String,
+    val armazemId: String,
+    val tipo: TipoMov,
+    val tipoCarga: TipoCarga,
+    val quantidade: Double,
+    val unidade: Unidade,
+    val observacao: String,
+    val porUid: String,
+    val em: Long,
+    val origem: OrigemMov = OrigemMov.MANUAL,
+    val entregaId: String? = null,
 )
 
 /** Snapshot completo do que a sessão atual pode ver. */
@@ -133,6 +158,7 @@ data class Dados(
     val ocorrencias: List<Ocorrencia> = emptyList(),
     val alertas: List<Alerta> = emptyList(),
     val regras: RegrasAlerta = RegrasAlerta(),
+    val movimentacoes: List<Movimentacao> = emptyList(),
     val carregando: Boolean = true,
     val semConexao: Boolean = false,
     val erro: String? = null,
@@ -147,6 +173,9 @@ fun formatQtd(v: Double, u: Unidade): String {
     val n = if (v % 1.0 == 0.0) "%,.0f".format(java.util.Locale("pt", "BR"), v) else "%,.1f".format(java.util.Locale("pt", "BR"), v)
     return "$n ${u.sigla}"
 }
+
+/** Limite da foto da ocorrência já comprimida (o documento do Firestore aceita até 1 MiB, e o Base64 cresce ~33%). */
+const val FOTO_MAX_BYTES = 600_000
 
 /** Dados preenchidos pelo supervisor ao lançar uma entrega. O número é gerado automaticamente. */
 data class NovaEntrega(

@@ -77,12 +77,12 @@ internal fun Entrega.toMap() = mapOf(
 internal fun DocumentSnapshot.toOcorrencia() = Ocorrencia(
     id, enumOr(getString("tipo"), TipoOcorrencia.OUTRO), getString("observacao") ?: "", getString("entregaId") ?: "",
     getString("motoristaId") ?: "", millis("criadaEm") ?: 0L, enumOr(getString("situacao"), SituacaoOcorrencia.ABERTA),
-    getString("tratadaPor"), millis("tratadaEm"),
+    getString("tratadaPor"), millis("tratadaEm"), getBoolean("temFoto") ?: false,
 )
 
 internal fun Ocorrencia.toMap() = mapOf(
     "tipo" to tipo.name, "observacao" to observacao, "entregaId" to entregaId, "motoristaId" to motoristaId,
-    "criadaEm" to criadaEm.ts(), "situacao" to situacao.name, "tratadaPor" to tratadaPor, "tratadaEm" to tratadaEm?.ts(),
+    "criadaEm" to criadaEm.ts(), "situacao" to situacao.name, "tratadaPor" to tratadaPor, "tratadaEm" to tratadaEm?.ts(), "temFoto" to temFoto,
 )
 
 @Suppress("UNCHECKED_CAST")
@@ -96,8 +96,21 @@ internal fun Alerta.toMap() = mapOf("armazemId" to armazemId, "percentual" to pe
 internal fun DocumentSnapshot.toRegras() = RegrasAlerta(
     (get("limiteAtencao") as? Number)?.toInt() ?: 70, (get("limiteCritico") as? Number)?.toInt() ?: 85,
     getBoolean("pushSupervisor") ?: true, getBoolean("pushGerente") ?: true,
+    getBoolean("ocorrenciaSupervisor") ?: true, getBoolean("ocorrenciaGerente") ?: true,
 )
 
 internal fun RegrasAlerta.toMap() = mapOf(
     "limiteAtencao" to limiteAtencao, "limiteCritico" to limiteCritico, "pushSupervisor" to pushSupervisor, "pushGerente" to pushGerente,
+    "ocorrenciaSupervisor" to ocorrenciaSupervisor, "ocorrenciaGerente" to ocorrenciaGerente,
+)
+
+internal fun DocumentSnapshot.toMovimentacao() = Movimentacao(
+    id, getString("armazemId") ?: "", enumOr(getString("tipo"), TipoMov.ENTRADA), enumOr(getString("tipoCarga"), TipoCarga.CARGA_GERAL),
+    dbl("quantidade"), enumOr(getString("unidade"), Unidade.TONELADA), getString("observacao") ?: "", getString("porUid") ?: "",
+    millis("em") ?: 0L, enumOr(getString("origem"), OrigemMov.MANUAL), getString("entregaId"),
+)
+
+internal fun Movimentacao.toMap() = mapOf(
+    "armazemId" to armazemId, "tipo" to tipo.name, "tipoCarga" to tipoCarga.name, "quantidade" to quantidade, "unidade" to unidade.name,
+    "observacao" to observacao, "porUid" to porUid, "em" to em.ts(), "origem" to origem.name, "entregaId" to entregaId,
 )

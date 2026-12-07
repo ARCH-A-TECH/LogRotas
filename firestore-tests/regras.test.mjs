@@ -89,6 +89,36 @@ test("supervisor lança entrega com numeração; motorista não lança", async (
   await assertFails(setDoc(doc(db("joao"), "contadores", "entregas"), { ultimo: 9999 }));
 });
 
+test("entrada e baixa no estoque: só o supervisor lança movimento manual", async () => {
+  const mov = (uid, origem = "MANUAL", tipo = "SAIDA") => ({ armazemId: "a_araguaina", tipo, tipoCarga: "GRAOS", quantidade: 100, unidade: "TONELADA", origem, porUid: uid });
+  await assertSucceeds(setDoc(doc(db("ana"), "movimentacoes", "m1"), mov("ana")));
+  await assertSucceeds(updateDoc(doc(db("ana"), "armazens", "a_araguaina"), { ocupado: 45900, porTipo: { GRAOS: 33900 }, nivelAtual: "CRITICO" }));
+  await assertFails(setDoc(doc(db("roberto"), "movimentacoes", "m2"), mov("roberto")));        // gerente não lança manual
+  await assertFails(setDoc(doc(db("joao"), "movimentacoes", "m3"), mov("joao")));              // motorista não lança manual
+  await assertSucceeds(setDoc(doc(db("joao"), "movimentacoes", "m4"), { ...mov("joao", "ENTREGA", "ENTRADA"), entregaId: "e1024" })); // automática ao concluir
+  await assertFails(setDoc(doc(db("joao"), "movimentacoes", "m5"), mov("joao", "ENTREGA", "SAIDA")));
+  await assertFails(getDoc(doc(db("joao"), "movimentacoes", "m1")));                          // motorista não vê o histórico
+  await assertSucceeds(getDoc(doc(db("roberto"), "movimentacoes", "m1")));                    // gerente vê
+  await assertFails(updateDoc(doc(db("ana"), "movimentacoes", "m1"), { quantidade: 1 }));     // histórico imutável
+});
+
+test("foto da ocorrência: motorista anexa na própria ocorrência; supervisor vê; outro motorista não", async () => {
+  const joao = db("joao");
+  const lote = writeBatch(joao);
+  lote.set(doc(joao, "ocorrencias", "oc1"), { motoristaId: "joao", tipo: "ATRASO", entregaId: "e1024", situacao: "ABERTA", temFoto: true });
+  lote.set(doc(joao, "fotos", "oc1"), { motoristaId: "joao", jpegBase64: "AAAA" });
+  await assertSucceeds(lote.commit());
+  await assertSucceeds(getDoc(doc(db("ana"), "fotos", "oc1")));
+  await assertFails(getDoc(doc(db("carlos"), "fotos", "oc1")));
+  // não pode anexar foto em ocorrência de outro motorista
+  await assertFails(setDoc(doc(db("carlos"), "fotos", "oc1"), { motoristaId: "carlos", jpegBase64: "BBBB" }));
+  // foto grande demais é recusada
+  const c = db("carlos"); const l2 = writeBatch(c);
+  l2.set(doc(c, "ocorrencias", "oc2"), { motoristaId: "carlos", tipo: "OUTRO", situacao: "ABERTA" });
+  l2.set(doc(c, "fotos", "oc2"), { motoristaId: "carlos", jpegBase64: "x".repeat(950000) });
+  await assertFails(l2.commit());
+});
+
 test("primeiro povoamento liberado só com o banco vazio", async () => {
   await env.clearFirestore();
   const r = db("roberto");

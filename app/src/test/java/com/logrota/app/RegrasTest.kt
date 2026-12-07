@@ -7,6 +7,7 @@ import com.logrota.app.data.StatusEntrega
 import com.logrota.app.data.Unidade
 import com.logrota.app.data.NovaEntrega
 import com.logrota.app.data.TipoCarga
+import com.logrota.app.data.TipoMov
 import com.logrota.app.data.formatQtd
 import com.logrota.app.data.ErroApp
 import com.logrota.app.domain.AlertEngine
@@ -14,6 +15,8 @@ import com.logrota.app.domain.OccupancyRules
 import com.logrota.app.domain.PlacaRules
 import com.logrota.app.domain.StatusRules
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import com.logrota.app.data.TipoOcorrencia
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import com.logrota.app.data.Dados
@@ -73,7 +76,7 @@ class RegrasTest {
     }
 
     @Test fun `carga em pallets soma no armazem medido em pallets`() = runBlocking {
-        val repo = FakeRepository()
+        val repo = FakeRepository(almoxarifado = true)
         repo.popularDados()
         repo.entrar("joao.silva", "123456").getOrThrow()
         repo.esperar { it.entregas.isNotEmpty() }
@@ -84,7 +87,7 @@ class RegrasTest {
     }
 
     @Test fun `supervisor lanca entrega e motorista recebe`() = runBlocking {
-        val repo = FakeRepository()
+        val repo = FakeRepository(almoxarifado = true)
         repo.popularDados()
         // motorista não pode lançar
         repo.entrar("joao.silva", "123456").getOrThrow()
@@ -124,6 +127,81 @@ class RegrasTest {
         assertTrue(com.logrota.app.domain.EntregaRules.validar(ok.copy(armazemId = "a_araguaina"), d).avisos.any { it.contains("crítico") })
     }
 
+    @Test fun `entrada e baixa no estoque so pelo supervisor`() = runBlocking {
+        val repo = FakeRepository(almoxarifado = true)
+        repo.popularDados()
+        // gerente e motorista não movimentam
+        repo.entrar("roberto.mendes", "123456").getOrThrow()
+        assertTrue(repo.movimentarEstoque("a_guarai", TipoMov.ENTRADA, TipoCarga.GRAOS, 10.0, "").exceptionOrNull() is ErroApp.SemPermissao)
+        repo.sair()
+        repo.entrar("ana.costa", "123456").getOrThrow()
+        repo.esperar { it.armazens.size == 4 }
+        // entrada: Guaraí 18.300 + 1.200 = 19.500 t
+        assertNull(repo.movimentarEstoque("a_guarai", TipoMov.ENTRADA, TipoCarga.CONSTRUCAO, 1200.0, "NF 1").getOrThrow())
+        val g = repo.esperar { it.armazem("a_guarai")?.ocupado == 19500.0 }
+        assertEquals(12200.0, g.armazem("a_guarai")!!.porTipo[TipoCarga.CONSTRUCAO]!!, 0.01)
+        assertEquals("NF 1", g.movimentacoes.first().observacao)
+        // baixa maior que o disponível daquele tipo é bloqueada
+        assertTrue(repo.movimentarEstoque("a_guarai", TipoMov.SAIDA, TipoCarga.GRAOS, 6000.0, "").isFailure)   // só há 5.300 t
+        // baixa válida
+        repo.movimentarEstoque("a_guarai", TipoMov.SAIDA, TipoCarga.GRAOS, 300.0, "Expedição").getOrThrow()
+        assertEquals(19200.0, repo.esperar { it.armazem("a_guarai")?.ocupado == 19200.0 }.armazem("a_guarai")!!.ocupado, 0.01)
+        // entrada acima da capacidade é bloqueada
+        assertTrue(repo.movimentarEstoque("a_guarai", TipoMov.ENTRADA, TipoCarga.GRAOS, 20000.0, "").isFailure)
+        // entrada que leva Colinas (78%) ao crítico gera alerta
+        val al = repo.movimentarEstoque("a_colinas", TipoMov.ENTRADA, TipoCarga.ALIMENTOS, 300.0, "").getOrThrow()
+        assertNotNull(al); assertEquals("a_colinas", al!!.armazemId)
+        repo.sair()
+    }
+
+    @Test fun `concluir entrega registra entrada automatica`() = runBlocking {
+        val repo = FakeRepository(almoxarifado = true)
+        repo.popularDados()
+        repo.entrar("joao.silva", "123456").getOrThrow()
+        repo.esperar { it.entregas.isNotEmpty() }
+        assertTrue(repo.dados.value.movimentacoes.isEmpty())        // motorista não vê movimentações
+        repo.iniciarRota("e1024").getOrThrow(); repo.concluirEntrega("e1024").getOrThrow()
+        repo.sair()
+        repo.entrar("ana.costa", "123456").getOrThrow()
+        val m = repo.esperar { d -> d.movimentacoes.any { it.entregaId == "e1024" } }.movimentacoes.first { it.entregaId == "e1024" }
+        assertEquals(TipoMov.ENTRADA, m.tipo); assertEquals(32.0, m.quantidade, 0.01)
+        repo.sair()
+    }
+
+    @Test fun `versao gratuita nao mexe em estoque`() = runBlocking {
+        val repo = FakeRepository(almoxarifado = false)
+        repo.popularDados()
+        repo.entrar("joao.silva", "123456").getOrThrow()
+        repo.esperar { it.entregas.isNotEmpty() }
+        repo.iniciarRota("e1024").getOrThrow()
+        assertNull(repo.concluirEntrega("e1024").getOrThrow())                 // sem alerta de lotação
+        val d = repo.esperar { it.entrega("e1024")?.status == StatusEntrega.CONCLUIDA }
+        assertEquals(46000.0, d.armazem("a_araguaina")!!.ocupado, 0.01)       // lotação não muda
+        repo.sair()
+        repo.entrar("ana.costa", "123456").getOrThrow()
+        assertTrue(repo.movimentarEstoque("a_guarai", TipoMov.ENTRADA, TipoCarga.GRAOS, 10.0, "").exceptionOrNull()?.message?.contains("Pro") == true)
+        repo.sair()
+    }
+
+    @Test fun `ocorrencia com foto avisa supervisor e gerente`() = runBlocking {
+        val repo = FakeRepository(almoxarifado = false)
+        repo.popularDados()
+        val avisos = mutableListOf<com.logrota.app.data.Ocorrencia>()
+        val coleta = launch(kotlinx.coroutines.Dispatchers.Default) { repo.novasOcorrencias.collect { avisos += it } }
+        kotlinx.coroutines.delay(100)
+        repo.entrar("carlos.souza", "123456").getOrThrow()
+        repo.esperar { it.entregas.isNotEmpty() }
+        val foto = ByteArray(2048) { (it % 251).toByte() }
+        val o = repo.reportarOcorrencia("e1028", TipoOcorrencia.PROBLEMA_CAMINHAO, "Pneu furado", foto).getOrThrow()
+        assertTrue(o.temFoto)
+        assertTrue(repo.fotoOcorrencia(o.id).getOrThrow()!!.contentEquals(foto))
+        // foto grande demais é recusada
+        assertTrue(repo.reportarOcorrencia("e1028", TipoOcorrencia.OUTRO, "", ByteArray(com.logrota.app.data.FOTO_MAX_BYTES + 1)).isFailure)
+        withTimeout(2000) { while (avisos.none { it.id == o.id }) kotlinx.coroutines.delay(20) }
+        coleta.cancel()
+        repo.sair()
+    }
+
     @Test fun `placas antiga e mercosul`() {
         assertTrue(PlacaRules.valida("ABC-1234")); assertTrue(PlacaRules.valida("ABC1234"))
         assertTrue(PlacaRules.valida("TOC-8G31")); assertTrue(PlacaRules.valida("toc8g31"))
@@ -132,7 +210,7 @@ class RegrasTest {
     }
 
     @Test fun `fluxo do motorista no modo demonstracao`() = runBlocking {
-        val repo = FakeRepository()
+        val repo = FakeRepository(almoxarifado = true)
         repo.popularDados()
         assertTrue(repo.entrar("joao.silva", "errada").exceptionOrNull() is ErroApp.Credenciais)
         assertTrue(repo.entrar("marcos.rocha", "123456").exceptionOrNull() is ErroApp.Desativado)
@@ -153,7 +231,7 @@ class RegrasTest {
     }
 
     @Test fun `alerta ao entrar no nivel critico`() = runBlocking {
-        val repo = FakeRepository()
+        val repo = FakeRepository(almoxarifado = true)
         repo.popularDados()
         repo.entrar("roberto.mendes", "123456").getOrThrow()
         repo.salvarRegras(RegrasAlerta(60, 79)).getOrThrow()

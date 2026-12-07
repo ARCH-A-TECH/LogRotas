@@ -33,25 +33,26 @@ object Notificacoes {
     const val CANAL = "alertas_estoque"
     const val EXTRA_ABRIR = "abrir"
     const val ABRIR_ALERTAS = "alertas"
+    const val ABRIR_OCORRENCIAS = "ocorrencias"
 
     fun criarCanal(ctx: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val canal = NotificationChannel(CANAL, ctx.getString(R.string.canal_alertas), NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Avisos quando um armazém atinge o nível crítico"
+                description = "Ocorrências reportadas pelos motoristas e alertas de lotação dos armazéns"
             }
             ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(canal)
         }
     }
 
-    fun mostrar(ctx: Context, titulo: String, texto: String) {
+    fun mostrar(ctx: Context, titulo: String, texto: String, abrir: String = ABRIR_ALERTAS) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(EXTRA_ABRIR, ABRIR_ALERTAS)
+            putExtra(EXTRA_ABRIR, abrir)
         }
-        val pi = PendingIntent.getActivity(ctx, 1, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val pi = PendingIntent.getActivity(ctx, if (abrir == ABRIR_OCORRENCIAS) 2 else 1, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(ctx, CANAL)
             .setSmallIcon(R.drawable.ic_stat_logrota)
             .setColor(0xFF6D28D9.toInt())
@@ -67,6 +68,10 @@ object Notificacoes {
 
     fun textoAlerta(armazemNome: String, pct: Int) =
         "$armazemNome em nível crítico" to "Ocupação $pct%. Redirecione as cargas."
+
+    fun textoOcorrencia(tipo: String, motorista: String, numero: String, obs: String, temFoto: Boolean) =
+        "Nova ocorrência: $tipo" to listOf("$motorista · Entrega #$numero", obs.takeIf { it.isNotBlank() }?.let { "“$it”" }, if (temFoto) "📷 com foto" else null)
+            .filterNotNull().joinToString(" · ")
 }
 
 /** Supervisor e gerente assinam o tópico do próprio perfil; motorista não assina nada. */
@@ -97,6 +102,27 @@ object TopicManager {
 
 /** Chama o relay no Cloudflare Workers, que envia o push pela FCM HTTP v1 API. */
 object PushRelayClient {
+    /** Ocorrência nova: o relay lê a ocorrência no Firestore e avisa supervisor e gerente (conforme as Regras de alerta). */
+    suspend fun notificarOcorrencia(auth: FirebaseAuth, ocorrenciaId: String) = withContext(Dispatchers.IO) {
+        post(auth, "/notify-ocorrencia", JSONObject().put("ocorrenciaId", ocorrenciaId).toString())
+    }
+
+    private suspend fun post(auth: FirebaseAuth, caminho: String, body: String) {
+        val url = BuildConfig.PUSH_RELAY_URL
+        if (url.isBlank()) { Log.w("LogRota", "PUSH_RELAY_URL vazio: push não enviado."); return }
+        runCatching {
+            val token = auth.currentUser?.getIdToken(false)?.await()?.token ?: return@runCatching
+            val con = (URL(url.trimEnd('/') + caminho).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true; connectTimeout = 8000; readTimeout = 8000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            con.outputStream.use { it.write(body.toByteArray()) }
+            Log.i("LogRota", "Relay $caminho respondeu ${con.responseCode}")
+            con.disconnect()
+        }.onFailure { Log.w("LogRota", "Relay fora do ar; o registro continua no app.", it) }
+    }
+
     suspend fun notificar(auth: FirebaseAuth, alerta: Alerta, armazemNome: String) = withContext(Dispatchers.IO) {
         val url = BuildConfig.PUSH_RELAY_URL
         if (url.isBlank()) { Log.w("LogRota", "PUSH_RELAY_URL vazio: push não enviado (o alerta ficou gravado)."); return@withContext }
@@ -124,6 +150,14 @@ class LogRotaMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val d = message.data
+        if (d["tipo"] == "ocorrencia") {
+            val (t, x) = Notificacoes.textoOcorrencia(d["tipoOcorrencia"] ?: "Ocorrência", d["motorista"] ?: "Motorista",
+                d["numeroEntrega"] ?: "", d["observacao"] ?: "", d["temFoto"] == "true")
+            Notificacoes.mostrar(this, t, x, Notificacoes.ABRIR_OCORRENCIAS)
+            return
+        }
+        // Alerta de lotação: só existe no Log Rota Pro
+        if (!com.logrota.app.Recursos.almoxarifado) return
         val nome = d["armazemNome"] ?: message.notification?.title ?: "Armazém"
         val pct = d["percentual"]?.toIntOrNull()
         val (titulo, texto) = if (pct != null) Notificacoes.textoAlerta(nome, pct)

@@ -37,8 +37,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val agora: StateFlow<Long> = _agora.asStateFlow()
 
     /** Banner de alerta no topo (app aberto). */
-    private val _banner = MutableStateFlow<Pair<Alerta, String>?>(null)
-    val banner: StateFlow<Pair<Alerta, String>?> = _banner.asStateFlow()
+    data class AvisoBanner(val id: String, val titulo: String, val texto: String, val rota: String)
+    private val _banner = MutableStateFlow<AvisoBanner?>(null)
+    val banner: StateFlow<AvisoBanner?> = _banner.asStateFlow()
 
     /** Mensagens curtas (Snackbar). */
     private val _mensagem = MutableStateFlow<String?>(null)
@@ -48,25 +49,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val ocupado: StateFlow<Boolean> = _ocupado.asStateFlow()
 
     /** Pedido de navegação vindo de uma notificação. */
-    val abrirAlertas = MutableStateFlow(false)
+    val abrirTela = MutableStateFlow<String?>(null)
 
     init {
         viewModelScope.launch { while (true) { delay(5_000); _agora.value = System.currentTimeMillis() } }
-        viewModelScope.launch {
+        // Alertas de lotação (só Log Rota Pro)
+        if (Recursos.almoxarifado) viewModelScope.launch {
             repo.flatMapLatest { it.novosAlertas }.collect { al ->
                 val nome = dados.value.armazem(al.armazemId)?.nome ?: "Armazém"
-                val r = repo.value
-                if (r.modoDemo) {
-                    val (t, x) = Notificacoes.textoAlerta(nome, al.percentual)
-                    Notificacoes.mostrar(getApplication(), t, x)
-                }
-                if (sessao.value?.perfil != Perfil.MOTORISTA) {
-                    _banner.value = al to nome
-                    delay(5_000)
-                    if (_banner.value?.first?.id == al.id) _banner.value = null
-                }
+                val (t, x) = Notificacoes.textoAlerta(nome, al.percentual)
+                if (repo.value.modoDemo) Notificacoes.mostrar(getApplication(), t, x)
+                if (sessao.value?.perfil != Perfil.MOTORISTA) mostrarBanner(AvisoBanner(al.id, t, x, "sup/estoque?aba=1"))
             }
         }
+        // Ocorrências novas dos motoristas (as duas versões), respeitando as Regras de alerta de cada perfil
+        viewModelScope.launch {
+            repo.flatMapLatest { it.novasOcorrencias }.collect { o ->
+                val d = dados.value
+                val e = d.entrega(o.entregaId)
+                val (t, x) = Notificacoes.textoOcorrencia(o.tipo.rotulo, d.usuario(o.motoristaId)?.nome ?: "Motorista", "${e?.numero ?: ""}", o.observacao, o.temFoto)
+                val regras = d.regras
+                if (repo.value.modoDemo && (regras.ocorrenciaSupervisor || regras.ocorrenciaGerente))
+                    Notificacoes.mostrar(getApplication(), t, x, Notificacoes.ABRIR_OCORRENCIAS)
+                val quer = when (sessao.value?.perfil) {
+                    Perfil.SUPERVISOR -> regras.ocorrenciaSupervisor
+                    Perfil.GERENTE -> regras.ocorrenciaGerente
+                    else -> false
+                }
+                if (quer) mostrarBanner(AvisoBanner(o.id, t, x, "sup/ocorrencias"))
+            }
+        }
+    }
+
+    private suspend fun mostrarBanner(b: AvisoBanner) {
+        _banner.value = b
+        delay(5_000)
+        if (_banner.value?.id == b.id) _banner.value = null
     }
 
     fun fecharBanner() { _banner.value = null }
@@ -98,8 +116,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // e um aviso aqui cobriria o conteúdo em celulares pequenos.
     fun iniciarRota(id: String) = executar<Unit> { repo.value.iniciarRota(id) }
     fun concluirEntrega(id: String, onOk: () -> Unit = {}) = executar<Alerta?>(null, { onOk() }) { repo.value.concluirEntrega(id) }
-    fun reportarOcorrencia(entregaId: String, tipo: TipoOcorrencia, obs: String, onOk: (Ocorrencia) -> Unit) =
-        executar(null, onOk) { repo.value.reportarOcorrencia(entregaId, tipo, obs) }
+    fun reportarOcorrencia(entregaId: String, tipo: TipoOcorrencia, obs: String, foto: ByteArray?, onOk: (Ocorrencia) -> Unit) =
+        executar(null, onOk) { repo.value.reportarOcorrencia(entregaId, tipo, obs, foto) }
+    suspend fun fotoOcorrencia(id: String): ByteArray? = repo.value.fotoOcorrencia(id).getOrNull()
     fun tratarOcorrencia(id: String) = executar<Unit>("Ocorrência marcada como tratada.") { repo.value.tratarOcorrencia(id) }
     fun marcarAlertaLido(id: String) = executar<Unit> { repo.value.marcarAlertaLido(id) }
     fun criarEntrega(n: com.logrota.app.data.NovaEntrega, onOk: (com.logrota.app.data.Entrega) -> Unit) =
@@ -115,6 +134,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         executar<Unit>("Armazém cadastrado.", { onOk() }) { repo.value.salvarArmazem(nome, cidade, cap, unidade) }
     fun salvarVeiculo(placa: String, cap: Double, unidade: com.logrota.app.data.Unidade, motoristaId: String?, onOk: () -> Unit) =
         executar<Unit>("Veículo cadastrado.", { onOk() }) { repo.value.salvarVeiculo(placa, cap, unidade, motoristaId) }
+    fun movimentarEstoque(armazemId: String, tipo: com.logrota.app.data.TipoMov, carga: com.logrota.app.data.TipoCarga, qtd: Double, obs: String, onOk: () -> Unit) =
+        executar<com.logrota.app.data.Alerta?>(if (tipo == com.logrota.app.data.TipoMov.ENTRADA) "Entrada registrada." else "Baixa registrada.", { onOk() }) {
+            repo.value.movimentarEstoque(armazemId, tipo, carga, qtd, obs)
+        }
     fun salvarRegras(r: RegrasAlerta) = executar<Unit>("Regras salvas.") { repo.value.salvarRegras(r) }
 
     fun popularDados(demo: Boolean, progresso: (String) -> Unit, fim: (Result<Unit>) -> Unit) {

@@ -10,6 +10,7 @@ service cloud.firestore {
     function motorista(){ return ativo() && perfil() == 'MOTORISTA'; }
     function sup()      { return ativo() && perfil() in ['SUPERVISOR', 'GERENTE']; }
     function gerente()  { return ativo() && perfil() == 'GERENTE'; }
+    function supervisor() { return ativo() && perfil() == 'SUPERVISOR'; }
     // Primeiro povoamento: liberado enquanto config/regrasAlerta não existir
     // (o lote de "Popular dados" grava a config por último, no mesmo commit).
     function bootstrap(){ return logado() && !exists(/databases/$(database)/documents/config/regrasAlerta); }
@@ -60,6 +61,29 @@ service cloud.firestore {
       allow read: if sup();
       allow create: if ativo() || bootstrap();   // gerado na transação de concluir entrega
       allow update: if sup() || bootstrap();     // marcar como lido
+      allow delete: if gerente() || bootstrap();
+    }
+
+    // Entradas e baixas no estoque: manuais só pelo supervisor; as automáticas vêm da conclusão de uma entrega.
+    match /movimentacoes/{id} {
+      allow read: if sup();
+      allow create: if bootstrap()
+        || (supervisor() && request.resource.data.origem == 'MANUAL' && request.resource.data.porUid == request.auth.uid)
+        || (ativo() && request.resource.data.origem == 'ENTREGA' && request.resource.data.tipo == 'ENTRADA'
+            && request.resource.data.porUid == request.auth.uid);
+      allow update: if false;                        // histórico não se altera
+      allow delete: if gerente() || bootstrap();     // restauração dos dados de demonstração
+    }
+
+    // Foto da ocorrência (JPEG em Base64, documento separado; sem Firebase Storage no plano grátis)
+    match /fotos/{id} {
+      allow read: if sup() || (motorista() && resource.data.motoristaId == request.auth.uid);
+      allow create: if bootstrap() || gerente() || ativo()
+        && request.resource.data.motoristaId == request.auth.uid
+        && request.resource.data.jpegBase64 is string
+        && request.resource.data.jpegBase64.size() < 900000
+        && getAfter(/databases/$(database)/documents/ocorrencias/$(id)).data.motoristaId == request.auth.uid;
+      allow update: if false;
       allow delete: if gerente() || bootstrap();
     }
 
